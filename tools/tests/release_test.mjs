@@ -18,13 +18,13 @@ function ok(cond, msg) {
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 ok(pkg.appid === '8001123456789110', '发行 appid：' + pkg.appid)
-ok(pkg.version === '1.0.11', '发行版本：' + pkg.version)
+ok(pkg.version === '1.0.12', '发行版本：' + pkg.version)
 
 const storePath = path.join(ROOT, 'src/utils/store.js')
 const store = fs.readFileSync(storePath, 'utf8')
 ok(/export var RELEASE = true/.test(store), 'RELEASE 开关为 true')
 ok(!/export var RELEASE = false/.test(store), '无残留 false 开关')
-ok(/export var APP_VERSION = RELEASE \? '1\.0\.11'/.test(store), '界面版本与安装包同源：1.0.11')
+ok(/export var APP_VERSION = RELEASE \? '1\.0\.12'/.test(store), '界面版本与安装包同源：1.0.12')
 ok(/export var SESSION_DIR = RELEASE \? '\/userdisk\/penair'/.test(store), '存储目录 /userdisk/penair')
 
 const { RELEASE, APP_VERSION, SESSION_DIR, DEFAULTS, CORE_PROMPT, composePrompt } = await import(

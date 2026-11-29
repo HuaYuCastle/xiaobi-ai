@@ -2,7 +2,7 @@
 
 面向有道词典笔（RK3562，逻辑画布 936×280）的 AI 助手发行版源码。
 
-本仓库只包含发行版：应用标识 `8001123456789110`，当前版本 `1.0.11`。
+本仓库只包含发行版：应用标识 `8001123456789110`，当前版本 `1.0.12`。
 
 ## 目录结构
 
@@ -28,7 +28,7 @@ npm ci
 node tools/build.mjs
 ```
 
-产物为当前目录下的 `8001123456789110.1_0_11.amr`。构建脚本会先编译页面，
+产物为当前目录下的 `8001123456789110.1_0_12.amr`。构建脚本会先编译页面，
 再逐项核对安装包清单：manifest 登记条目与包内文件一一对应（大小与 MD5）、
 应用入口与全部注册页面齐全、路径安全。校验失败时构建以非零状态退出。
 
@@ -47,7 +47,7 @@ python tools/security_scan.py .
 
 ```
 adb connect <设备地址>:5555
-adb push 8001123456789110.1_0_11.amr /userdisk/penai_release.amr
+adb push 8001123456789110.1_0_12.amr /userdisk/penai_release.amr
 adb shell miniapp_cli install /userdisk/penai_release.amr
 ```
 

@@ -629,6 +629,12 @@ function quantityAnswer(q) {
 export function chemCalcFromQuestion(q) {
   var s = String(q || '')
   if (!s || s.length > 80) return null
+  // 同位素语境守卫：'碳-14 的质子数/中子数' 里的「质子数」会命中元素卡片，
+  // 但元素卡片答的是普通碳（相对原子质量 12.011），不是碳-14——给了错答案。
+  // 具体核素标记（碳-14/铀-235/14C/¹⁴C）或明确「同位素」一律交模型，
+  // 别用元素卡片截胡。注意语境门控：'3C 产品/4K 电视' 不含元素名与同位素词，不误伤。
+  var isotopeMark = /[一-龥]+-[0-9]+|[0-9]{2,3}[A-Z][a-z]?|[¹²³⁴⁵⁶⁷⁸⁹⁰]+[A-Z][a-z]?/.test(s)
+  if (isotopeMark && (/同位素|质子数|中子数|质量数|核素|衰变|半衰期|核反应/.test(s) || findElement(s))) return null
   if (/摩尔质量|相对分子质量|相对分子量|分子量|相对原子质量/.test(s)) {
     var a = molarAnswer(s)
     if (a) return a
