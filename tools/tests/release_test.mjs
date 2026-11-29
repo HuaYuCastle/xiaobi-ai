@@ -18,13 +18,13 @@ function ok(cond, msg) {
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 ok(pkg.appid === '8001123456789110', '发行 appid：' + pkg.appid)
-ok(pkg.version === '1.0.10', '发行版本：' + pkg.version)
+ok(pkg.version === '1.0.11', '发行版本：' + pkg.version)
 
 const storePath = path.join(ROOT, 'src/utils/store.js')
 const store = fs.readFileSync(storePath, 'utf8')
 ok(/export var RELEASE = true/.test(store), 'RELEASE 开关为 true')
 ok(!/export var RELEASE = false/.test(store), '无残留 false 开关')
-ok(/export var APP_VERSION = RELEASE \? '1\.0\.10'/.test(store), '界面版本与安装包同源：1.0.10')
+ok(/export var APP_VERSION = RELEASE \? '1\.0\.11'/.test(store), '界面版本与安装包同源：1.0.11')
 ok(/export var SESSION_DIR = RELEASE \? '\/userdisk\/penair'/.test(store), '存储目录 /userdisk/penair')
 
 const { RELEASE, APP_VERSION, SESSION_DIR, DEFAULTS, CORE_PROMPT, composePrompt } = await import(
@@ -50,6 +50,11 @@ const chat = fs.readFileSync(path.join(ROOT, 'src/pages/chat/chat.vue'), 'utf8')
 ok(/async diagRun\(\) \{\s*\n\s*\/\/ 发行版没有诊断后门[\s\S]{0,120}if \(RELEASE\) return/.test(chat),
    '诊断后门首行短路')
 ok(chat.indexOf('composePrompt(this.conf.systemPrompt') >= 0, '主发送链路经过 composePrompt')
+// 收藏目录跟随 SESSION_DIR 隔离，不硬编码调试版路径
+const starsSrc = fs.readFileSync(path.join(ROOT, 'src/utils/stars.js'), 'utf8')
+ok(/import \{ SESSION_DIR \} from '\.\/store\.js'/.test(starsSrc) && /var DIR = SESSION_DIR/.test(starsSrc),
+   'stars.js 收藏目录跟随 SESSION_DIR')
+ok(starsSrc.indexOf("'/userdisk/penai'") < 0, 'stars.js 无硬编码调试版路径')
 
 function walk(dir, out = []) {
   for (const it of fs.readdirSync(dir, { withFileTypes: true })) {

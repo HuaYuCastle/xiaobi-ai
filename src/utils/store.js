@@ -18,7 +18,7 @@ export var SESSION_DIR = RELEASE ? '/userdisk/penair' : '/userdisk/penai'
 // tools/tests/version_test.mjs 会比对 package.json，防止再次漂移。
 // 发行版走独立版本线（1.0.0 起），与调试版的 1.x.x 互不干扰。
 // 发行分支由 tools/make_release.mjs 按 RELEASE_VERSION 自动改写，不要在此手工维护。
-export var APP_VERSION = RELEASE ? '1.0.10' : '1.19.18'
+export var APP_VERSION = RELEASE ? '1.0.11' : '1.19.19'
 
 // ---- 提示词分段 ----
 // 用户要求（2026-11-29）：删除原「耐心的高中老师/高三学生」角色段，

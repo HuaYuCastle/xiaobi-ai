@@ -1,8 +1,10 @@
 // 收藏（错题本）：独立于会话文件，点「新对话」或清空历史都不会影响这里。
-// 存 /userdisk/penair/stars.json，上限 200 条，超出丢弃最旧的。
+// 随会话目录隔离：发行版 /userdisk/penair、调试版 /userdisk/penai，
+// 上限 200 条，超出丢弃最旧的。
 import fs from 'fs'
+import { SESSION_DIR } from './store.js'
 
-var DIR = '/userdisk/penai'
+var DIR = SESSION_DIR
 var FILE = DIR + '/stars.json'
 var MAX = 200
 
