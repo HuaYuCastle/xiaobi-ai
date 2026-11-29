@@ -51,7 +51,9 @@ function mapAll(s, table) {
 // 判据一：这个词本身以 - 或 = 开头 → 两端连接的写法，末尾横线是键
 // 判据二：横线后面紧跟「基」字 → 取代基；跟「根 / 离」→ 离子
 function fixIon(t) {
-  t = t.replace(/([A-Z][a-z]?)([0-9]{0,1})([+-])(?![A-Za-z0-9])/g,
+  // 数字段允许两位：一位是电荷或下标；两位时末位是电荷、其余是下标
+  //（SO42- → SO₄²⁻、PO43- → PO₄³⁻，学生最常写的 ASCII 离子式）。
+  t = t.replace(/([A-Z][a-z]?)([0-9]{0,2})([+-])(?![A-Za-z0-9])/g,
     function (m, el, num, sign, off) {
       if (!ELEM[el]) return m
       var p = off - 1
@@ -67,9 +69,29 @@ function fixIon(t) {
       if (afterSign === ']' || afterSign === ')' || afterSign === '}') return m
       var tail = t.slice(off + m.length).replace(/^[ \t]+/, '')
       if (tail.charAt(0) === '基') return m
-      var sup = num ? mapAll(num, SUP) : ''
-      if (sup === null) return m
-      return el + sup + SUP[sign]
+      if (!num) return el + SUP[sign]
+      // 数字归属判定（v1.19.2 引入，v1.19.3 扩展，v1.19.8 修正系数形态）：
+      // 先找本元素所在「字母数字串」的起点 rs：
+      // · rs 是数字（2Fe3+/2Mg2+ 的 2）→ 那是化学计量系数，本元素带的是电荷，
+      //   num 全部是电荷大小（2Fe³⁺/2Mg²⁺）。旧判据只看前一个字符，
+      //   2Fe3+ 的 Fe 前是数字 2 就误判成下标，输出 2Fe₃⁺——离子方程式整行错。
+      // · rs 是元素字母且本元素不在串首（NH4+ 的 H 前是 N、AlO2-/MnO4-/ClO3-
+      //   的 O 前是两字母元素的尾字母、C2H3O2- 的 O 前是 3）→ 属于更大化学式
+      //   的内部，数字是下标（NH₄⁺/AlO₂⁻/C₂H₃O₂⁻）；两位时末位才是电荷
+      //   （SO42- → SO₄²⁻）。
+      // · 本元素是 token 首元素（Mg2+/O2-）→ 数字是电荷大小（Mg²⁺/O²⁻，
+      //   氧离子比超氧根常见）。
+      var rs = off
+      while (rs > 0 && /[A-Za-z0-9]/.test(t.charAt(rs - 1))) rs--
+      var coefHead = /[0-9]/.test(t.charAt(rs))
+      var midToken = rs < off && !coefHead
+      var sub = num.length > 1 ? num.slice(0, -1) : (midToken ? num : '')
+      var mag = num.length > 1 ? num.slice(-1) : (midToken ? '' : num)
+      var subS = sub ? mapAll(sub, SUB) : ''
+      if (subS === null) return m
+      var magS = mag ? mapAll(mag, SUP) : ''
+      if (magS === null) return m
+      return el + subS + magS + SUP[sign]
     })
   // 配离子：[Cu(NH3)4]2+ → ]²⁺、[Fe(CN)6]3- → ]³⁻
   t = t.replace(/\](\d{0,1})([+-])(?![A-Za-z0-9])/g, function (m, num2, sign2) {
@@ -78,6 +100,25 @@ function fixIon(t) {
     return ']' + s2 + SUP[sign2]
   })
   return t
+}
+
+// ---------- 同位素：14C → ¹⁴C（教材写法质量数上标）----------
+// 只在核化学语境行内启用：同位素/核反应/衰变/测年/氚氘等词在场才转，
+// 否则「3C 产品」「4K 电视」「8K 分辨率」这类日常词会被误伤（C/K/S 都是元素符号）。
+// 形态：1~3 位数字紧跟单个元素符号、后面不是字母数字——2H2O 的 2H 后面
+// 还有 2，不会匹配；23892U 全形态数字太长也不动（宁可不转，不转错）。
+var ISO_CTX = /同位素|核反应|核方程|核式|衰变|放射性|半衰期|测年|氚|氘|核素|裂变|聚变|原子核|质子数|中子数|示踪|标记/
+function fixIsotope(t) {
+  if (!ISO_CTX.test(t)) return t
+  return t.replace(/(^|[^A-Za-z0-9])([0-9]{1,3})([A-Z][a-z]?)(?![A-Za-z0-9])/g,
+    function (m, pre, mass, el) {
+      if (!ELEM[el]) return m
+      var mag = parseInt(mass, 10)
+      if (mag < 1 || mag > 260) return m   // ¹H（氕）也是同位素，1 不排
+      var s = mapAll(mass, SUP)
+      if (s === null) return m
+      return pre + s + el
+    })
 }
 
 // ---------- 幂次：x^2 → x²，x^(n+1) → x⁽ⁿ⁺¹⁾ ----------
@@ -305,6 +346,21 @@ var MATH_CMDS = {
   'Sigma': 'Σ', 'omega': 'ω', 'Omega': 'Ω', 'phi': 'φ', 'Phi': 'Φ',
   'prime': '′', 'angle': '∠', 'perp': '⊥', 'parallel': '∥', 'degree': '°',
   'to': '→', 'rightarrow': '→', 'Rightarrow': '⇒', 'leftrightarrow': '↔',
+  'Leftarrow': '⇐', 'Leftrightarrow': '⇔',
+  // ↦⌊⌋⌈⌉⟶ 设备字体链全缺字形（tools/font_check2.py 逐一验过），换等价写法
+  'mapsto': '→', 'rightarrowtail': '→', 'longrightarrow': '→',
+  'lfloor': '[', 'rfloor': ']', 'lceil': '[', 'rceil': ']',
+  'uparrow': '↑', 'downarrow': '↓', 'updownarrow': '↑↓',
+  'rightleftharpoons': '⇌', 'leftrightharpoons': '⇌',
+  'in': '∈', 'notin': '∉', 'subset': '⊂', 'supset': '⊃',
+  'subseteq': '⊆', 'supseteq': '⊇', 'cup': '∪', 'cap': '∩',
+  'emptyset': '∅', 'varnothing': '∅',
+  'forall': '∀', 'exists': '∃', 'land': '∧', 'lor': '∨', 'neg': '¬',
+  'cong': '≅', 'simeq': '≃', 'll': '≪', 'gg': '≫',
+  'cdots': '⋯', 'ldots': '…', 'vdots': '⋮', 'ddots': '⋱',
+  'odot': '⊙', 'oplus': '⊕', 'ominus': '⊖', 'otimes': '⊗',
+  'hbar': 'ℏ', 'ell': 'ℓ', 'aleph': 'ℵ', 'Re': 'ℜ', 'Im': 'ℑ',
+  'langle': '⟨', 'rangle': '⟩', 'bullet': '•',
   'sum': '∑', 'prod': '∏', 'int': '∫', 'lim': 'lim', 'log': 'log', 'ln': 'ln',
   'sin': 'sin', 'cos': 'cos', 'tan': 'tan', 'cot': 'cot'
 }
@@ -316,9 +372,9 @@ function fixMath(t) {
   while (i < t.length) {
     var ch = t.charAt(i)
     if (ch !== SLASH) { out += ch; i++; continue }
-    // 尝试匹配最长命令（先 2~10 字符）
+    // 尝试匹配最长命令（先 2~17 字符；rightleftharpoons 有 17 个字母）
     var matched = null
-    for (var len = 10; len >= 1; len--) {
+    for (var len = 17; len >= 1; len--) {
       var seg = t.substr(i + 1, len)
       if (MATH_CMDS[seg] !== undefined && MATH_CMDS.hasOwnProperty(seg)) {
         matched = seg
@@ -419,6 +475,7 @@ export function beautify(t) {
   var s = String(t)
   s = fixMath(s)
   s = fixIon(s)
+  s = fixIsotope(s)
   s = fixPower(s)
   s = fixSupCharge(s)
   s = fixFormula(s)

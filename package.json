@@ -1,7 +1,7 @@
 {
   "name": "PenAI",
   "appid": "8001123456789110",
-  "version": "1.0.2",
+  "version": "1.0.10",
   "description": "为有道词典笔打造的 AI 助手",
   "icon": "app_icon.png",
   "quickjs": {

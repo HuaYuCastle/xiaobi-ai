@@ -124,15 +124,90 @@ ok(r && r.length === 3 && r[0].k === 'v' && r[0].body === 'F' && r[2].k === 'v',
   '矢量识别为结构段（' + JSON.stringify(r && r.map((x) => x.k)) + '）')
 ok((parse('速度 v' + VEC + '=v0') || []).some(function (x) { return x.k === 'v' }), '中文行里的矢量也能识别')
 
+// ---- v1.12.0：括号配对扫描（旧词法漏判的四类 + 分式方程）----
+// 客户反馈"只有一部分分式是竖排"，根因就是下面前四条：嵌套括号、方括号、
+// 乘积分子、根号分子。每条都锁死，避免以后改回窄词法。
+r = parse('x = (-b±√(b²-4ac))/(2a)')
+ok(fracs(r).length === 1, '求根公式（嵌套括号）竖排')
+ok(fracs(r)[0] && fracs(r)[0].num === '-b±√(b²-4ac)' && fracs(r)[0].den === '2a',
+  '求根公式分子分母正确（' + (fracs(r)[0] || {}).num + ' / ' + (fracs(r)[0] || {}).den + '）')
+
+r = parse('x = [-b±√(b²-4ac)]/(2a)')
+ok(fracs(r).length === 1, '求根公式（方括号写法）竖排')
+ok(fracs(r)[0] && fracs(r)[0].num === '-b±√(b²-4ac)', '方括号作为分组被剥掉')
+
+r = parse('(3x+2)(x+2)/[(x-1)(x²-1)]')
+ok(fracs(r).length === 1 && fracs(r)[0].num === '(3x+2)(x+2)',
+  '乘积分子完整（' + (fracs(r)[0] || {}).num + '）')
+ok(fracs(r)[0] && fracs(r)[0].den === '(x-1)(x²-1)', '方括号分母去掉外层方括号')
+
+r = parse('√(3)/2')
+ok(fracs(r).length === 1 && fracs(r)[0].num === '√(3)', '根号分子竖排（√(3)/2）')
+
+r = parse('1/[n(n+1)]')
+ok(fracs(r).length === 1 && fracs(r)[0].den === 'n(n+1)', '分母方括号 + 嵌套括号')
+
+r = parse('(2x+1)/3 - (x-1)/2 = 1')
+ok(fracs(r).length === 2, '分式方程去分母前：两个分式都竖排')
+
+r = parse('x/(x-1) - 2 = 3/(x+1)')
+ok(fracs(r).length === 2, '分式方程原式：两个分式都竖排')
+
+r = parse("f'(x) = 3x²/4 + x/2")
+ok(fracs(r).length === 2, '带等号的幂分子与单字母分母都竖排')
+
+r = parse('所以 y = 2x/3 + 1/4')
+ok(fracs(r).length === 2, '带等号的系数分子竖排')
+
+r = parse('S = (a+b)h/2')
+ok(fracs(r).length === 1 && fracs(r)[0].den === '2', '梯形面积：括号组后接字母仍是一个分子')
+
+r = parse('V = (1/3)πr²h')
+ok(fracs(r).length === 1, '圆锥体积：括号内的分数识别')
+
+r = parse('1/R = 1/R₁ + 1/R₂')
+ok(fracs(r).length === 3, '并联电阻：三个分式全竖排')
+
+r = parse('tanθ = (v₀sinθ)/(v₀cosθ)')
+ok(fracs(r).length === 1, '物理分式：希腊字母参与原子')
+
+r = parse('a = (v-v₀)/t')
+ok(fracs(r).length === 1, '加速度定义式竖排')
+
+r = parse('x₁ = (-b+√Δ)/(2a)，x₂ = (-b-√Δ)/(2a)')
+ok(fracs(r).length === 2, '一行两个求根公式都竖排')
+
+r = parse('x = 1/(√3-1)')
+ok(fracs(r).length === 1, '分母含根号（无括号形式）')
+
+// ---- v1.12.0 反例：放宽原子后仍不得误判 ----
+const keep2 = [
+  '2026/11/19 下午', '/data/config.json', 'http://x.cn/a/b/c',
+  '60m/s', 'mol/L', 'kg·m/s²', '16:9', 'a/b/c', 'C1CCCCC1', 'c1ccccc1O',
+  'TCP/IP 协议栈'
+]
+for (const t of keep2) {
+  const rr = parse(t)
+  const nf = rr ? (rr.filter((x) => x.k === 'f').length) : 0
+  ok(nf === 0, '放宽后不误判：' + t + (nf ? '（误判 ' + nf + ' 处）' : ''))
+}
+
+// 根号内部不参与分式扫描：√(l/g) 里的斜杠是根号内容
+r = parse('T=2π√(l/g)')
+ok(r && r.some((x) => x.k === 'r' && x.body === 'l/g'), '根号内斜杠不被当作分式')
+
 // ---- 界面接入（改坏了不会报错，只会退回斜线显示）----
+// v1.17 起分行管线抽到 utils/lines.js，chat.vue 与 history.vue 共用
 const vue = fs.readFileSync(path.resolve(__dirname, '../../src/pages/chat/chat.vue'), 'utf8')
-ok(/import \{ parseFracLine \} from '\.\.\/\.\.\/utils\/frac\.js'/.test(vue), 'chat.vue 引入 parseFracLine')
+const linesJs = fs.readFileSync(path.resolve(__dirname, '../../src/utils/lines.js'), 'utf8')
+ok(/import \{ parseFracLine \} from '\.\/frac\.js'/.test(linesJs), 'lines.js 引入 parseFracLine')
+ok(/import \{[^}]*wrapText[^}]*\} from '\.\.\/\.\.\/utils\/lines\.js'/.test(vue), 'chat.vue 走共享 lines.js 管线')
 ok(/ln\.frac/.test(vue), '模板按 ln.frac 分流')
 ok(/fracBar\(sg\)/.test(vue), '有分式横线样式方法')
 ok(/radBar\(sg\)/.test(vue), '有根号上横线样式方法')
 ok(/sg\.k === 'r'/.test(vue), '模板渲染根号段')
 ok(/sg\.k === 'v'/.test(vue), '模板渲染矢量段')
-ok(/parseFracLine\(line\)/.test(vue), '折行前先判断分式，避免把分子分母切开')
+ok(/parseFracLine\(line\)/.test(linesJs), '折行前先判断分式，避免把分子分母切开')
 
 console.log(fail === 0 ? 'OK  frac_test 全部通过' : 'FAIL ' + fail + ' 项')
 process.exit(fail === 0 ? 0 : 1)

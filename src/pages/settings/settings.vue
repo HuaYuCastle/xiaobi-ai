@@ -137,6 +137,12 @@
         </div>
         <text v-if="release" style="font-size: 13px; line-height: 18px; color: #6b7688; padding-top: 6px;">点击「保存」即表示你已阅读并同意上述条款。兼容性提示：本应用仅在 YDX7P OS4.9.9 上测试通过，不保证其他机型正常兼容。</text>
 
+        <!-- 发行版专属：第三方数据与开源许可（独立页，全文可滚动） -->
+        <div v-if="release" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; background-color: #1a1c26; padding-top: 10px; padding-bottom: 10px; padding-left: 12px; padding-right: 12px; margin-top: 14px; border-radius: 6px;" @click="openLicenses">
+          <text style="font-size: 18px; color: #c8cfdd;">开源许可与第三方数据说明</text>
+          <text style="font-size: 17px; color: #6ea8ff;">查看</text>
+        </div>
+
         <div style="height: 30px;"></div>
       </div>
     </scroller>
@@ -163,9 +169,9 @@ export default {
       presets: PRESETS,
       showTerms: false,
       termParas: [
-        '【应用性质】本应用（小笔AI 发行版）是一款运行于 AI 词典笔设备上的学习辅助工具，通过用户自行配置的大模型接口提供题目讲解、知识问答等服务。本应用不内置任何模型服务，所有 AI 能力均来自用户自行填写并持有密钥的第三方接口。',
+        '【应用性质】本应用（PenAI 发行版）是一款运行于 AI 词典笔设备上的学习辅助工具，通过用户自行配置的大模型接口提供题目讲解、知识问答等服务。本应用不内置任何模型服务，所有 AI 能力均来自用户自行填写并持有密钥的第三方接口。',
         '【AI 内容免责】AI 生成的回答由算法自动产生，可能存在错误、遗漏或表述不准。解答过程与最终答案仅供参考，请务必自行核对或请教教师。因依赖 AI 内容产生的学习损失，开发者不承担责任。',
-        '【数据与隐私】1. 对话记录、配置参数、API 密钥仅保存在设备本机存储中（/userdisk/penair），开发者无法读取或获取。2. 当你发送提问时，提问文本（以及你主动附加的图片）会通过你填写的接口地址发送到你配置的模型服务商，受该服务商的隐私政策约束；请勿在提问中填写姓名、电话、住址等个人隐私信息。3. 联网搜索开启时，检索关键词会发送给你所配置接口对应的检索服务。4. 本应用不内置数据上传通道，不收集设备信息、位置信息或通讯录。',
+        '【数据与隐私】1. 对话记录、配置参数、API 密钥仅保存在设备本机存储中（/userdisk/penair），应用本身不内置任何上传通道，开发者无法远程读取或获取。特别说明：密钥以明文保存在本机配置文件中，任何能物理持有该设备并访问其存储的人（如借用设备者、维修方）都可能读取到它，请勿在公用或不受控的设备上填写高权限密钥，用完可在设置页清空。2. 当你发送提问时，提问文本（以及你主动附加的图片）会通过你填写的接口地址发送到你配置的模型服务商，受该服务商的隐私政策约束；请勿在提问中填写姓名、电话、住址等个人隐私信息。3. 联网搜索开启时，检索关键词会发送给你所配置接口对应的检索服务。4. 本应用不收集设备信息、位置信息或通讯录。',
         '【兼容性声明】本应用仅在 YDX7P（OS 4.9.9）设备上完成安装与功能测试；对其他机型、其他系统版本不保证能够正常安装或运行，由此产生的异常请自行评估风险。',
         '【知识产权】本应用界面与代码归开发者所有。你配置的模型服务、检索服务的相关权利归其各自权利人所有。',
         '【联系方式】开发者邮箱：HuaYuCastle@qq.com。使用中遇到问题、发现漏洞或对条款有疑问，可通过邮件联系。'
@@ -297,6 +303,9 @@ export default {
   },
 
   methods: {
+    openLicenses() {
+      $falcon.navTo('license', {})
+    },
     display(it) {
       var v = this.conf[it.key]
       if (it.key === 'apiKey') {

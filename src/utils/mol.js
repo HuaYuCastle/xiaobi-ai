@@ -77,17 +77,20 @@ export function b64(str) {
 // ---------------- SMILES 解析 ----------------
 
 function parseSmiles(input) {
-  var s = String(input || '').replace(/[\\/]/g, '')
+  // / 与 \ 不再直接删掉：它们是双键顺反（E/Z）的唯一来源。
+  // 以前整串剥掉，顺-2-丁烯与反-2-丁烯解析成同一个图，画出来一模一样。
+  var s = String(input || '')
   var atoms = []
   var bonds = []
   var ringOpen = {}
   var stack = []
   var prev = -1
   var pend = 0
+  var pendDir = 0      // 1 = "/"，-1 = "\"，0 = 未标注
   var i = 0
 
-  function addBond(a, b, order, closure) {
-    bonds.push({ a: a, b: b, order: order, closure: !!closure })
+  function addBond(a, b, order, closure, dir) {
+    bonds.push({ a: a, b: b, order: order, closure: !!closure, dir: dir || 0 })
     var bi = bonds.length - 1
     atoms[a].nbr.push({ to: b, bond: bi })
     atoms[b].nbr.push({ to: a, bond: bi })
@@ -100,9 +103,10 @@ function parseSmiles(input) {
     if (prev >= 0) {
       var order = pend
       if (!order) order = (atoms[prev].arom && atom.arom) ? 1.5 : 1
-      addBond(prev, atom.idx, order, false)
+      addBond(prev, atom.idx, order, false, pendDir)
     }
     pend = 0
+    pendDir = 0
     prev = atom.idx
   }
 
@@ -110,21 +114,29 @@ function parseSmiles(input) {
     if (prev < 0) return false
     var r = ringOpen[key]
     if (!r) {
-      ringOpen[key] = { atom: prev, order: pend }
+      ringOpen[key] = { atom: prev, order: pend, dir: pendDir }
       pend = 0
+      pendDir = 0
       return true
     }
     var order = pend || r.order
     if (!order) order = (atoms[r.atom].arom && atoms[prev].arom) ? 1.5 : 1
-    addBond(r.atom, prev, order, true)
+    addBond(r.atom, prev, order, true, pendDir || r.dir || 0)
     delete ringOpen[key]
     pend = 0
+    pendDir = 0
     return true
   }
 
   while (i < s.length) {
     var c = s.charAt(i)
 
+    // 定向键：只记录，不占原子位；它描述紧随其后的那根键的朝向
+    if (c === '/' || c === '\\') {
+      pendDir = c === '/' ? 1 : -1
+      i++
+      continue
+    }
     if (c === '(') { stack.push(prev); i++; continue }
     if (c === ')') {
       if (!stack.length) return null
@@ -1319,8 +1331,11 @@ function kekulize(g) {
 
 /* 标签拆成 [字符, 模式]：0 正常、-1 下标、1 上标。
  * 不能用 Unicode 下标字符——设备 SVG 不支持 <text>，全得画成轮廓路径。 */
-function atomLabel(a) {
+function atomLabel(a, style) {
   if (a.sym === '*') return []  // 聚合物端点：星号用线段图元画，不走字形
+  if (a.short) return a.short.slice()  // 结构简式官能团缩写（-COOH/-NO2 等）
+  var expanded = style === 'expanded'   // 结构式：H 已展开成独立原子，标签里不再带 H
+  var skeletal = style === 'skeletal'   // 键线式：端基 CH3 也不标
   var out = []
   // 同位素质量数标在左上角（核素记法 ¹³C）
   if (a.iso) {
@@ -1329,19 +1344,29 @@ function atomLabel(a) {
   }
   if (a.sym === 'C') {
     if (a.charge) { out.push(['C', 0]); return out }
-    if (a.deg === 1 && a.h === 3) { out.push(['C', 0]); out.push(['H', 0]); out.push(['3', -1]); return out }
+    if (!expanded && !skeletal && a.deg === 1 && a.h === 3) {
+      out.push(['C', 0]); out.push(['H', 0]); out.push(['3', -1]); return out
+    }
     if (a.iso) return out  // 同位素碳至少要露出 ¹³C，否则看不出标记
     return []
   }
+  var lead = []
+  // 单原子氧（水，deg=0）：H 写符号左侧——教材分子式写法 H₂O（OH₂ 是官能团写法）
+  if (a.sym === 'O' && a.h >= 1 && a.deg === 0 && !expanded) {
+    lead.push(['H', 0])
+    if (a.h >= 2) lead.push([String(a.h), -1])
+  }
   for (var i = 0; i < a.sym.length; i++) out.push([a.sym.charAt(i), 0])
-  if (a.h === 1) out.push(['H', 0])
-  else if (a.h >= 2) { out.push(['H', 0]); out.push([String(a.h), -1]) }
+  if (!expanded) {
+    if (a.h === 1 && !(a.sym === 'O' && a.deg === 0)) out.push(['H', 0])
+    else if (a.h >= 2 && !(a.sym === 'O' && a.deg === 0)) { out.push(['H', 0]); out.push([String(a.h), -1]) }
+  }
   if (a.charge) {
     var m = a.charge < 0 ? -a.charge : a.charge
     if (m > 1) out.push([String(m), 1])
     out.push([a.charge > 0 ? '+' : '-', 1])
   }
-  return out
+  return lead.concat(out)
 }
 
 function tokensWidth(toks, fs) {
@@ -1439,6 +1464,67 @@ export function chargeOf(g) {
   var q = 0
   for (var i = 0; i < g.atoms.length; i++) q += g.atoms[i].charge || 0
   return q
+}
+
+/* 不饱和度（v1.18.5）：Ω = (2C + 2 − H − X + N) / 2，氧等二价原子不计。
+ * H 口径 = 显式 H 原子 + 各原子隐式 H（condensed 图里 H 全在隐式里，
+ * 两处同时存在时不会重复——expanded 图的 H 是真实原子且其父 a.h 为 0）。
+ * 只对含碳分子给数（教学场景的有机物）；结果为负或含 0.5（乙酸根等
+ * 离子、自由基闭壳层规则不适用）时返回 null——宁可不给数，不给错数。 */
+export function unsaturationOf(g) {
+  var atoms = (g && g.atoms) || []
+  var c = 0, h = 0, n = 0, x = 0
+  for (var i = 0; i < atoms.length; i++) {
+    var s = atoms[i].sym
+    if (s === 'C') c++
+    else if (s === 'N') n++
+    else if (s === 'F' || s === 'Cl' || s === 'Br' || s === 'I') x++
+    else if (s === 'H') h++
+    h += atoms[i].h || 0
+  }
+  if (!c) return null
+  var om = 2 * c + 2 - h - x + n
+  if (om < 0 || om % 2 !== 0) return null
+  return om / 2
+}
+
+// 相对分子质量（v1.16.0）：从 Hill 分子式（C2H6O / H4N / H4O2 这类）算。
+// 只收中学常见元素，遇到认不出的元素返回 null——宁可不给数，不给错数。
+var ATOM_MASS = {
+  H: 1.008, He: 4.003, Li: 6.94, Be: 9.012, B: 10.81, C: 12.011, N: 14.007,
+  O: 15.999, F: 18.998, Ne: 20.180, Na: 22.990, Mg: 24.305, Al: 26.982,
+  Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, Ar: 39.948, K: 39.098,
+  Ca: 40.078, Ti: 47.867, Cr: 52.00, Mn: 54.938, Fe: 55.845, Ni: 58.693,
+  Cu: 63.546, Zn: 65.38, Br: 79.904, Ag: 107.87, Sn: 118.71, I: 126.90,
+  Ba: 137.33, Pt: 195.08, Au: 196.97, Hg: 200.59, Pb: 207.2
+}
+
+export function molarMass(formula) {
+  var s = String(formula || '')
+  if (!s) return null
+  var total = 0
+  var i = 0
+  var n = 0
+  while (i < s.length) {
+    var c = s.charAt(i)
+    if (c < 'A' || c > 'Z') return null  // 只该出现元素符号
+    var sym = c
+    if (i + 1 < s.length) {
+      var c2 = s.charAt(i + 1)
+      if (c2 >= 'a' && c2 <= 'z') { sym += c2; i++ }
+    }
+    i++
+    var num = ''
+    while (i < s.length && s.charAt(i) >= '0' && s.charAt(i) <= '9') {
+      num += s.charAt(i); i++
+    }
+    var m = ATOM_MASS[sym]
+    if (m === undefined) return null
+    total += m * (num ? parseInt(num, 10) : 1)
+    n++
+  }
+  if (!n) return null
+  return Math.round(total * 100) / 100
 }
 
 function valenceAudit(g) {
@@ -1716,12 +1802,379 @@ export function inspectSmiles(smiles) {
 }
 
 
+/* ---------------- 双键顺反（E/Z） ----------------
+   SMILES 用 / 与 \ 描述双键两侧取代基的相对方位：两侧符号相同 = 反式（E），
+   相反 = 顺式（Z）。布局本身不知道这两笔，所以先按普通规则摆好，再检查实际
+   方位是否与声明一致；不一致就把原子少的一侧整体镜像到双键另一侧。
+   镜像不改变任何键长与键角（反射是等距变换），只翻转这一侧的方向。 */
+
+function sideRef(g, bi, self) {
+  var nb = g.atoms[self].nbr
+  for (var k = 0; k < nb.length; k++) {
+    if (nb[k].bond === bi) continue
+    var bd = g.bonds[nb[k].bond]
+    if (bd && bd.dir) return { atom: nb[k].to, dir: bd.dir }
+  }
+  return null
+}
+
+function sideAtoms(g, bi, start, endA, endB) {
+  var seen = {}
+  seen[endA] = 1     // 双键两端不属于任何一侧的取代基，遍历前先封住
+  seen[endB] = 1
+  var list = []
+  var q = [start]
+  seen[start] = 1
+  while (q.length) {
+    var v = q.shift()
+    list.push(v)
+    var nb = g.atoms[v].nbr
+    for (var k = 0; k < nb.length; k++) {
+      if (nb[k].bond === bi) continue
+      var w = nb[k].to
+      if (seen[w]) continue
+      seen[w] = 1
+      q.push(w)
+    }
+  }
+  return list
+}
+
+// 双键是否在环里：去掉这根键后两端仍连通，就是环内双键。
+// 环的形状由闭环约束，不能靠镜像一侧来改顺反，直接放弃。
+function bondInRing(g, bi, a, b) {
+  var seen = {}
+  var q = [a]
+  seen[a] = 1
+  while (q.length) {
+    var v = q.shift()
+    var nb = g.atoms[v].nbr
+    for (var k = 0; k < nb.length; k++) {
+      if (nb[k].bond === bi) continue
+      var w = nb[k].to
+      if (w === b) return true
+      if (seen[w]) continue
+      seen[w] = 1
+      q.push(w)
+    }
+  }
+  return false
+}
+
+function clashAfterMirror(g, pos, moved) {
+  var inSet = {}
+  var i
+  for (i = 0; i < moved.length; i++) inSet[moved[i]] = 1
+  for (var m = 0; m < moved.length; m++) {
+    var a = moved[m]
+    var pa = pos[a]
+    for (var k = 0; k < pos.length; k++) {
+      if (!pos[k] || inSet[k]) continue
+      var dx = pa.x - pos[k].x
+      var dy = pa.y - pos[k].y
+      if (dx * dx + dy * dy < 0.78 * 0.78) return true
+    }
+  }
+  return false
+}
+
+function applyEZ(g) {
+  var pos = g.pos
+  var out = []
+  if (!pos) return out
+  for (var bi = 0; bi < g.bonds.length; bi++) {
+    var b = g.bonds[bi]
+    if (b.order !== 2) continue
+    var ra = sideRef(g, bi, b.a)
+    var rb = sideRef(g, bi, b.b)
+    if (!ra || !rb) continue
+    var pa = pos[b.a]
+    var pb = pos[b.b]
+    if (!pa || !pb) continue
+    var ux = pb.x - pa.x
+    var uy = pb.y - pa.y
+    var l = Math.sqrt(ux * ux + uy * uy)
+    if (l < 1e-6) continue
+    ux /= l
+    uy /= l
+    // 叉积符号表示取代基落在双键轴的哪一侧
+    var sa = ux * (pos[ra.atom].y - pa.y) - uy * (pos[ra.atom].x - pa.x)
+    var sb = ux * (pos[rb.atom].y - pb.y) - uy * (pos[rb.atom].x - pb.x)
+    if (!sa || !sb) continue
+    var wantCis = ra.dir !== rb.dir
+    var isCis = (sa > 0) === (sb > 0)
+    if (isCis === wantCis) {
+      out.push({ bond: bi, cis: wantCis, ok: true, a: b.a, b: b.b })
+      continue
+    }
+
+    var la = sideAtoms(g, bi, ra.atom, b.a, b.b)
+    var lb = sideAtoms(g, bi, rb.atom, b.a, b.b)
+    if (!la.length || !lb.length) continue
+    if (bondInRing(g, bi, b.a, b.b)) continue
+    var side = la.length <= lb.length ? la : lb
+    var old = []
+    var q
+    for (q = 0; q < side.length; q++) old.push({ x: pos[side[q]].x, y: pos[side[q]].y })
+    for (q = 0; q < side.length; q++) {
+      var p = pos[side[q]]
+      var vx = p.x - pa.x
+      var vy = p.y - pa.y
+      var dot = vx * ux + vy * uy
+      p.x = pa.x + 2 * dot * ux - vx
+      p.y = pa.y + 2 * dot * uy - vy
+    }
+    if (clashAfterMirror(g, pos, side)) {
+      for (q = 0; q < side.length; q++) {
+        pos[side[q]].x = old[q].x
+        pos[side[q]].y = old[q].y
+      }
+      // 翻不过去（会和别的原子挤在一起）：如实标注未达成，界面不宣称顺/反
+      out.push({ bond: bi, cis: wantCis, ok: false, a: b.a, b: b.b })
+    } else {
+      out.push({ bond: bi, cis: wantCis, ok: true, a: b.a, b: b.b })
+    }
+  }
+  return out
+}
+
+/* 点到线段距离（结构式 H 展开时的防撞判据） */
+function ptSegDist(px, py, x1, y1, x2, y2) {
+  var dx = x2 - x1, dy = y2 - y1
+  var l2 = dx * dx + dy * dy
+  var t = l2 ? ((px - x1) * dx + (py - y1) * dy) / l2 : 0
+  if (t < 0) t = 0
+  else if (t > 1) t = 1
+  return Math.sqrt((px - (x1 + dx * t)) * (px - (x1 + dx * t)) + (py - (y1 + dy * t)) * (py - (y1 + dy * t)))
+}
+
+function hClash(g, pos, self, x, y) {
+  for (var i = 0; i < g.atoms.length; i++) {
+    if (i === self) continue
+    var p = pos[i]
+    if (!p) continue
+    var lim = g.atoms[i].sym === 'H' ? 0.70 : 0.78
+    var dx = p.x - x, dy = p.y - y
+    if (dx * dx + dy * dy < lim * lim) return true
+  }
+  for (var b = 0; b < g.bonds.length; b++) {
+    var bd = g.bonds[b]
+    if (bd.a === self || bd.b === self) continue
+    var pa = pos[bd.a], pb = pos[bd.b]
+    if (!pa || !pb) continue
+    if (ptSegDist(x, y, pa.x, pa.y, pb.x, pb.y) < 0.24) return true
+  }
+  return false
+}
+
+/* 结构式模式（v1.18.0）：把隐式 H 展开成真实原子与键。
+   位置按「背离已有键」的 30° 候选方向分配；全部 H 都能落位才返回 true，
+   任一放不下就整体回退结构简式，避免半张图有 H、半张没有。
+   v1.19.2：独立水分子（O 无重原子邻居、带 2 个隐式 H）不再走 30° 网格——
+   该网格会把两个 H 放到 0°/180°，画成教材里没有的 H-O-H 直线；
+   改为按真实键角 104.5° 对称张开。 */
+function addExplicitH(g) {
+  var heavy = g.atoms.length
+  var totalH = 0
+  for (var i0 = 0; i0 < heavy; i0++) totalH += (g.atoms[i0].h || 0)
+  if (heavy > 24 || totalH > 24) return false
+
+  var pos = g.pos
+  var occ = []
+  for (var i1 = 0; i1 < heavy; i1++) {
+    var arr = []
+    for (var b1 = 0; b1 < g.bonds.length; b1++) {
+      var bd = g.bonds[b1]
+      var other = bd.a === i1 ? bd.b : (bd.b === i1 ? bd.a : -1)
+      if (other < 0 || !pos[i1] || !pos[other]) continue
+      arr.push(Math.atan2(pos[other].y - pos[i1].y, pos[other].x - pos[i1].x))
+    }
+    occ.push(arr)
+  }
+
+  // 手性中心的虚拟 H 已有坐标与楔形方向：直接落成真原子，保留构型表达
+  if (g.hWedges && g.hWedges.length) {
+    for (var w0 = 0; w0 < g.hWedges.length; w0++) {
+      var ew = g.hWedges[w0]
+      var ci = ew.ci
+      if (!pos[ci]) return false
+      var hi = g.atoms.length
+      g.atoms.push({ sym: 'H', h: 0, charge: 0, deg: 1, idx: hi })
+      g.pos.push({ x: ew.x, y: ew.y })
+      var nb = g.bonds.length
+      g.bonds.push({ a: ci, b: hi, order: 1 })
+      g.order.push(1)
+      if (!g.chiBond) g.chiBond = {}
+      g.chiBond[nb] = ew.val
+      g.atoms[ci].h = Math.max(0, (g.atoms[ci].h || 0) - 1)
+      occ[ci].push(Math.atan2(ew.y - pos[ci].y, ew.x - pos[ci].x))
+    }
+    g.hWedges = []
+  }
+
+  var DIRS = 12
+  for (var i2 = 0; i2 < heavy; i2++) {
+    var a = g.atoms[i2]
+    var need = a.h || 0
+    if (!need || a.sym === '*' || !pos[i2]) continue
+    // 水分子弯角：O 无已有键且要放 2 个 H 时，按 104.5° 张开（朝上对称）。
+    // 通用 30° 网格在空 occ 下先选 0°、再选相差最大的 180°，画成直线；
+    // 独立水分子是初高中最高频的结构，必须弯。clash 放不下才退回通用逻辑。
+    if (a.sym === 'O' && need === 2 && occ[i2].length === 0) {
+      var half = 104.5 * Math.PI / 360
+      var wpts = []
+      var wok = true
+      for (var wq = 0; wq < 2; wq++) {
+        var wa = -Math.PI / 2 + (wq === 0 ? -half : half)
+        var wx = pos[i2].x + Math.cos(wa) * 0.98
+        var wy = pos[i2].y + Math.sin(wa) * 0.98
+        if (hClash(g, pos, i2, wx, wy)) { wok = false; break }
+        wpts.push({ x: wx, y: wy, a: wa })
+      }
+      if (wok) {
+        for (var wr = 0; wr < 2; wr++) {
+          var hwi = g.atoms.length
+          g.atoms.push({ sym: 'H', h: 0, charge: 0, deg: 1, idx: hwi })
+          g.pos.push({ x: wpts[wr].x, y: wpts[wr].y })
+          g.bonds.push({ a: i2, b: hwi, order: 1 })
+          g.order.push(1)
+          occ[i2].push(wpts[wr].a)
+        }
+        a.h = 0
+        continue
+      }
+    }
+    for (var k = 0; k < need; k++) {
+      var best = null
+      var bestScore = -1
+      for (var d = 0; d < DIRS; d++) {
+        var ang = d * Math.PI * 2 / DIRS
+        var score = Math.PI
+        for (var o = 0; o < occ[i2].length; o++) {
+          var diff = Math.abs(((ang - occ[i2][o] + Math.PI * 3) % (Math.PI * 2)) - Math.PI)
+          if (diff < score) score = diff
+        }
+        if (score <= bestScore) continue
+        var hx = pos[i2].x + Math.cos(ang) * 0.98
+        var hy = pos[i2].y + Math.sin(ang) * 0.98
+        if (hClash(g, pos, i2, hx, hy)) continue
+        bestScore = score
+        best = { x: hx, y: hy, ang: ang }
+      }
+      if (!best) return false
+      var hi2 = g.atoms.length
+      g.atoms.push({ sym: 'H', h: 0, charge: 0, deg: 1, idx: hi2 })
+      g.pos.push({ x: best.x, y: best.y })
+      g.bonds.push({ a: i2, b: hi2, order: 1 })
+      g.order.push(1)
+      occ[i2].push(best.ang)
+      a.h = Math.max(0, (a.h || 0) - 1)
+    }
+  }
+  return true
+}
+
+/* 结构简式官能团缩写（v1.18.0）：端基 -COOH / -CHO / -NO2 / -SO3H / -CN
+   收成一个标签，成员原子与内部键不再渲染。只在结构简式下启用。 */
+function applyGroups(g) {
+  var n = g.atoms.length
+  var adj = []
+  for (var i = 0; i < n; i++) adj.push([])
+  for (var b = 0; b < g.bonds.length; b++) {
+    var bd = g.bonds[b]
+    var o = (g.order && g.order[b] !== undefined) ? g.order[b] : (bd.order || 1)
+    adj[bd.a].push({ j: bd.b, o: o })
+    adj[bd.b].push({ j: bd.a, o: o })
+  }
+  function short(anchor, members, text) {
+    for (var k = 0; k < members.length; k++) {
+      if (g.atoms[members[k]].hidden) return false
+    }
+    var toks = []
+    for (var c = 0; c < text.length; c++) toks.push([text.charAt(c), 0])
+    for (var k2 = 0; k2 < members.length; k2++) {
+      if (members[k2] !== anchor) g.atoms[members[k2]].hidden = true
+    }
+    g.atoms[anchor].short = toks
+    return true
+  }
+  for (var i2 = 0; i2 < n; i2++) {
+    var a = g.atoms[i2]
+    if (a.hidden || a.sym === 'H' || a.sym === '*') continue
+    var nb = adj[i2]
+    // 腈：C#N 端基
+    if (a.sym === 'C' && nb.length === 2) {
+      var n3 = null
+      var ext = null
+      for (var q = 0; q < nb.length; q++) {
+        if (nb[q].o === 3 && g.atoms[nb[q].j].sym === 'N') n3 = nb[q]
+        else ext = nb[q]
+      }
+      if (n3 && ext) { short(i2, [i2, n3.j], 'CN'); continue }
+      // 醛：C=O 且碳上还留 1 个隐式 H（乙醛这类两端封口的分子）
+      if (a.h === 1) {
+        for (var q1 = 0; q1 < nb.length; q1++) {
+          if (nb[q1].o === 2 && g.atoms[nb[q1].j].sym === 'O') {
+            short(i2, [i2, nb[q1].j], 'CHO')
+            break
+          }
+        }
+      }
+      continue
+    }
+    if (nb.length !== 3 && nb.length !== 4) continue
+    if (a.sym !== 'C' && a.sym !== 'N' && a.sym !== 'S') continue
+    var ext2 = null
+    var oxy = []
+    for (var q2 = 0; q2 < nb.length; q2++) {
+      var e = nb[q2]
+      if (g.atoms[e.j].sym === 'O') oxy.push(e)
+      else ext2 = e
+    }
+    if (!ext2) continue
+    if (a.sym === 'C' && nb.length === 3) {
+      var dbl = null
+      var oh = null
+      for (var q3 = 0; q3 < oxy.length; q3++) {
+        if (oxy[q3].o === 2) dbl = oxy[q3]
+        else if (oxy[q3].o === 1 && g.atoms[oxy[q3].j].h === 1) oh = oxy[q3]
+      }
+      if (dbl && oh) { short(i2, [i2, dbl.j, oh.j], 'COOH'); continue }
+      if (dbl && a.h === 1) { short(i2, [i2, dbl.j], 'CHO'); continue }
+    }
+    if (a.sym === 'N' && nb.length === 3 && oxy.length === 2) {
+      short(i2, [i2, oxy[0].j, oxy[1].j], 'NO2')
+      continue
+    }
+    if (a.sym === 'S' && nb.length === 4) {
+      var d2 = []
+      var h1 = null
+      for (var q4 = 0; q4 < oxy.length; q4++) {
+        if (oxy[q4].o === 2) d2.push(oxy[q4])
+        else if (oxy[q4].o === 1 && g.atoms[oxy[q4].j].h === 1) h1 = oxy[q4]
+      }
+      if (d2.length === 2 && h1) short(i2, [i2, d2[0].j, d2[1].j, h1.j], 'SO3H')
+    }
+  }
+}
+
 export function buildPrimitives(smiles, opts) {
   var o = opts || {}
+  var style = o.style === 'skeletal' || o.style === 'expanded' ? o.style : 'condensed'
   var chk = inspectSmiles(smiles)
   if (!chk.ok) return null
   var g = chk.graph
   g.pos = layout(g)
+  g.ez = applyEZ(g)
+
+  // 手性楔形只依赖布局坐标，提前到这里：结构式展开 H 时要复用虚拟 H 的位置
+  fixChiWedges(g)
+
+  // 结构式模式：展开隐式 H；放不下就整体回退结构简式
+  var hOrig = []
+  for (var ho = 0; ho < g.atoms.length; ho++) hOrig.push(g.atoms[ho].h || 0)
+  if (style === 'expanded' && !addExplicitH(g)) style = 'condensed'
+  if (style === 'condensed') applyGroups(g)
 
   var unplaced = 0
   for (var u = 0; u < g.pos.length; u++) if (!g.pos[u]) unplaced++
@@ -1746,21 +2199,24 @@ export function buildPrimitives(smiles, opts) {
     }
   }
 
-  var bb = bounds(g.pos, null)
+  var vis = []
+  for (var v0 = 0; v0 < g.atoms.length; v0++) if (!g.atoms[v0].hidden) vis.push(v0)
+  var bb = bounds(g.pos, vis)
   var vw = bb.w || 1
 
   var fs = clamp(vw * 0.058, 0.42, 0.72)
   var lw = clamp(vw * 0.0125, 0.052, 0.115)
 
   var labels = []
-  for (var i2 = 0; i2 < g.atoms.length; i2++) labels.push(atomLabel(g.atoms[i2]))
-
-  // CIP 校正必须在布局之后（要读平面邻居的旋转方向）
-  fixChiWedges(g)
+  for (var i2 = 0; i2 < g.atoms.length; i2++) {
+    labels.push(g.atoms[i2].hidden ? [] : atomLabel(g.atoms[i2], style))
+  }
 
   // 楔形图元：宽端 (xw,yw) 在手性原子侧，val 1=实楔（朝前）2=虚楔（朝后）
   function pushWedge(prims, xw, yw, xn, yn, nx, ny, fs, lw, val) {
-    var hw = fs * 0.17
+    // 楔形宽度按键长取，不跟字号走：字号小时（重原子多的分子）按 fs 缩出来的
+    // 楔形只有 2~3px 宽，看上去和普通单键没区别，等于没标构型。
+    var hw = 0.105
     if (val === 1) {
       prims.push({ t: 'w', x1: xw + nx * hw, y1: yw + ny * hw, x2: xw - nx * hw, y2: yw - ny * hw, x3: xn, y3: yn })
     } else {
@@ -1796,6 +2252,7 @@ export function buildPrimitives(smiles, opts) {
 
   for (var bi = 0; bi < g.bonds.length; bi++) {
     var bd = g.bonds[bi]
+    if (g.atoms[bd.a].hidden || g.atoms[bd.b].hidden) continue
     var pa = g.pos[bd.a]
     var pb = g.pos[bd.b]
     if (!pa || !pb) continue
@@ -1933,6 +2390,101 @@ export function buildPrimitives(smiles, opts) {
     prims.push({ t: 'g', x: p3.x, y: p3.y, toks: lab })
   }
 
+  // 立体标注（v1.18.0）：单手性中心在图上标 R/S；C=C 两侧各一个 H 时标 E/Z。
+  // 多手性中心的 CIP 次序互相依赖，本实现不逐中心标，避免标错。
+  // 标注要避开所有原子标签与键，按候选位置搜索，找不到就宁可不标。
+  var badgeBoxes = []
+  for (var lb0 = 0; lb0 < labels.length; lb0++) {
+    if (!labels[lb0].length || !g.pos[lb0]) continue
+    var lw0 = tokensWidth(labels[lb0], fs)
+    badgeBoxes.push({
+      x0: g.pos[lb0].x - lw0 / 2, x1: g.pos[lb0].x + lw0 / 2,
+      y0: g.pos[lb0].y - fs * 0.52, y1: g.pos[lb0].y + fs * 0.52
+    })
+  }
+  function badgeHit(x, y, text) {
+    var bw = text.length * fs * 0.62
+    var b0 = { x0: x - bw / 2, x1: x + bw / 2, y0: y - fs * 0.52, y1: y + fs * 0.52 }
+    for (var i0 = 0; i0 < badgeBoxes.length; i0++) {
+      var A0 = badgeBoxes[i0]
+      if (b0.x0 < A0.x1 && A0.x0 < b0.x1 && b0.y0 < A0.y1 && A0.y0 < b0.y1) return true
+    }
+    for (var bi0 = 0; bi0 < g.bonds.length; bi0++) {
+      var bd0 = g.bonds[bi0]
+      if (g.atoms[bd0.a].hidden || g.atoms[bd0.b].hidden) continue
+      var qa0 = g.pos[bd0.a], qb0 = g.pos[bd0.b]
+      if (!qa0 || !qb0) continue
+      if (ptSegDist(x, y, qa0.x, qa0.y, qb0.x, qb0.y) < fs * 0.55) return true
+    }
+    return false
+  }
+  function badgeSpot(cx, cy, text) {
+    var best = null
+    var bestD = -1
+    for (var ring = 0; ring < 3; ring++) {
+      var rad3 = 0.74 + ring * 0.16
+      for (var dd = 0; dd < 12; dd++) {
+        var ang3 = dd * Math.PI / 6
+        var bx3 = cx + Math.cos(ang3) * rad3
+        var by3 = cy + Math.sin(ang3) * rad3
+        if (badgeHit(bx3, by3, text)) continue
+        var mind = 1e9
+        for (var ai3 = 0; ai3 < g.atoms.length; ai3++) {
+          if (!g.pos[ai3] || g.atoms[ai3].hidden) continue
+          var ddx3 = g.pos[ai3].x - bx3, ddy3 = g.pos[ai3].y - by3
+          var dd3 = Math.sqrt(ddx3 * ddx3 + ddy3 * ddy3)
+          if (dd3 < mind) mind = dd3
+        }
+        if (mind >= 0.60 && mind > bestD) { bestD = mind; best = { x: bx3, y: by3 } }
+      }
+      if (best) return best
+    }
+    return null
+  }
+
+  var chOne = null
+  var chCount = 0
+  for (var cc in (g.chiRS || {})) { chCount++; chOne = { i: parseInt(cc), rs: g.chiRS[cc] } }
+  if (chCount === 1 && chOne && g.pos[chOne.i]) {
+    var cp = g.pos[chOne.i]
+    var sp = badgeSpot(cp.x, cp.y, chOne.rs)
+    if (sp) {
+      prims.push({ t: 'g', x: sp.x, y: sp.y, toks: [[chOne.rs, 0]], s: 0.55 })
+      if (sp.x - fs * 0.4 < bb.minx) bb.minx = sp.x - fs * 0.4
+      if (sp.x + fs * 0.4 > bb.maxx) bb.maxx = sp.x + fs * 0.4
+      if (sp.y - fs * 0.4 < bb.miny) bb.miny = sp.y - fs * 0.4
+      if (sp.y + fs * 0.4 > bb.maxy) bb.maxy = sp.y + fs * 0.4
+    }
+  }
+  var ezs = g.ez || []
+  for (var e0 = 0; e0 < ezs.length; e0++) {
+    var ez = ezs[e0]
+    if (!ez.ok) continue
+    if (!g.atoms[ez.a] || !g.atoms[ez.b]) continue
+    if (g.atoms[ez.a].sym !== 'C' || g.atoms[ez.b].sym !== 'C') continue
+    // 只有两侧各一个 H 时「顺式 = Z」才成立；多取代双键的 CIP 优先级另算
+    if (hOrig[ez.a] !== 1 || hOrig[ez.b] !== 1) continue
+    var pa2 = g.pos[ez.a], pb2 = g.pos[ez.b]
+    if (!pa2 || !pb2) continue
+    var ux2 = pb2.x - pa2.x, uy2 = pb2.y - pa2.y
+    var ul2 = Math.sqrt(ux2 * ux2 + uy2 * uy2) || 1
+    var nx2 = -uy2 / ul2, ny2 = ux2 / ul2
+    var etxt = ez.cis ? 'Z' : 'E'
+    var placed = null
+    for (var sgn = 0; sgn < 2; sgn++) {
+      var off0 = sgn ? -0.52 : 0.52
+      var tx0 = (pa2.x + pb2.x) / 2 + nx2 * off0
+      var ty0 = (pa2.y + pb2.y) / 2 + ny2 * off0
+      if (!badgeHit(tx0, ty0, etxt)) { placed = { x: tx0, y: ty0 }; break }
+    }
+    if (!placed) continue
+    prims.push({ t: 'g', x: placed.x, y: placed.y, toks: [[etxt, 0]], s: 0.5 })
+    if (placed.x - fs * 0.35 < bb.minx) bb.minx = placed.x - fs * 0.35
+    if (placed.x + fs * 0.35 > bb.maxx) bb.maxx = placed.x + fs * 0.35
+    if (placed.y - fs * 0.35 < bb.miny) bb.miny = placed.y - fs * 0.35
+    if (placed.y + fs * 0.35 > bb.maxy) bb.maxy = placed.y + fs * 0.35
+  }
+
   // 标签是以原子坐标为中心绘制的，包围盒必须把字宽算进去，
   // 否则最左/最右的 CH3、OH 会贴着边框被裁掉（阿司匹林、异丙醇实测）
   for (var la = 0; la < labels.length; la++) {
@@ -1949,6 +2501,8 @@ export function buildPrimitives(smiles, opts) {
   bb.w = bb.maxx - bb.minx
   bb.h = bb.maxy - bb.miny
 
+  var chiral = []
+  for (var ci in (g.chiRS || {})) chiral.push({ i: parseInt(ci), rs: g.chiRS[ci] })
   return {
     prims: prims,
     fs: fs,
@@ -1960,13 +2514,20 @@ export function buildPrimitives(smiles, opts) {
     charge: chk.charge,
     issues: chk.issues,
     graph: g,
+    stereo: { chiral: chiral, ez: g.ez || [] },
+    style: style,
     color: o.color || '#eef2fa'
   }
 }
 
+/* 一组字形 [char, subflag] → SVG path 的 d（以 cx,cy 为中心、fs 为字号）。
+ * 化学式与刻度数字共用同一套字形（设备无 SVG <text>，只能走 path）。 */
+export function glyphTextD(tokens, cx, cy, fs) {
+  return tokensToD(tokens, cx, cy, fs)
+}
+
 // 调试用：把布局坐标和标签暴露出来
-export function debugLayout(smiles) {
-  var g = parseSmiles(smiles)
+export function debugLayout(smiles) {  var g = parseSmiles(smiles)
   if (!g) return null
   g.rings = findRings(g)
   var pos = layout(g)
@@ -2017,10 +2578,14 @@ export function primsToSvg(geo, pw, ph) {
   for (var j = 0; j < geo.prims.length; j++) {
     var q = geo.prims[j]
     if (q.t === 'g') {
-      out.push('<path d="' + tokensToD(q.toks, q.x - vx, q.y - vy, geo.fs) + '"/>')
+      out.push('<path d="' + tokensToD(q.toks, q.x - vx, q.y - vy, geo.fs * (q.s || 1)) + '"/>')
     } else if (q.t === 'w') {
       out.push('<polygon points="' + r3(q.x1 - vx) + ',' + r3(q.y1 - vy) + ' ' +
         r3(q.x2 - vx) + ',' + r3(q.y2 - vy) + ' ' + r3(q.x3 - vx) + ',' + r3(q.y3 - vy) + '"/>')
+    } else if (q.t === 'd') {
+      // 实心圆点：电子式的共用/孤对电子（v1.14.0）。放在填充组里，
+      // 否则会继承 stroke-only 样式画成空心圈。
+      out.push('<circle cx="' + r3(q.x - vx) + '" cy="' + r3(q.y - vy) + '" r="' + r3(q.r) + '"/>')
     }
   }
   out.push('</g></svg>')
@@ -2042,8 +2607,8 @@ export function molUri(smiles, color, box) {
 }
 
 /* 带几何信息，便于按宽高比排版 */
-export function molInfo(smiles, color, boxW, boxH) {
-  var geo = buildPrimitives(smiles, { color: color })
+export function molInfo(smiles, color, boxW, boxH, style) {
+  var geo = buildPrimitives(smiles, { color: color, style: style })
   if (!geo) return null
   var cw = geo.bbox.w + PAD * 2
   var ch = geo.bbox.h + PAD * 2
@@ -2060,7 +2625,8 @@ export function molInfo(smiles, color, boxW, boxH) {
     formula: geo.formula,
     charge: geo.charge,
     issues: geo.issues,
-    graph: geo.graph
+    graph: geo.graph,
+    stereo: geo.stereo
   }
 }
 

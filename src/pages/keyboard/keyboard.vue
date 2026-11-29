@@ -20,7 +20,7 @@
 
     <scroller style="height: 38px;" scroll-direction="horizontal" :show-scrollbar="false">
       <div style="display: flex; flex-direction: row; align-items: center; padding-top: 2px; padding-bottom: 2px; padding-left: 8px; padding-right: 8px;">
-        <text v-if="pinyinBuf" style="font-size: 20px; color: #6ee7a8; margin-right: 10px;">{{ pinyinBuf }}</text>
+        <text v-if="pinyinBuf" style="font-size: 20px; color: #6ee7a8; margin-right: 10px;">{{ pinyinView }}</text>
         <text v-if="pinyinBuf && candidates.length" @click="commitRaw" style="font-size: 17px; color: #c8cfdd; background-color: #3a3f52; padding-left: 12px; padding-right: 12px; padding-top: 4px; padding-bottom: 4px; margin-right: 8px; border-radius: 8px;">原文</text>
         <text v-if="pinyinBuf && !candidates.length" style="font-size: 16px; color: #a9b7cf; margin-right: 10px;">无匹配·空格直出</text>
         <text v-for="(c, i) in candidates" :key="'c' + i" @click="pick(c)" @touchstart="candIn(i)" @touchend="candOut" :style="candStyle(i, i === candHot)">{{ c }}</text>
@@ -38,7 +38,7 @@
 </template>
 
 <script>
-import { candidates, associations, phraseSuggest, warmup, recordWord } from '../../utils/pinyin.js'
+import { candidates, associations, phraseSuggest, warmup, recordWord, segmentDisplay } from '../../utils/pinyin.js'
 import EN_RAW from '../../data/english-data.js'
 
 // 英文前缀联想：词表按频率序，线性扫描（千余词，每键一次，开销可忽略）
@@ -226,6 +226,10 @@ export default {
     },
     candidates() {
       return this.cands
+    },
+    // 拼音行显示音节切分（zhedaoti → zhe·dao·ti），原文不变仍走候选引擎
+    pinyinView() {
+      return segmentDisplay(this.pinyinBuf)
     },
     rows() {
       // Falcon 跨页参数可能把数字序列化成字符串，统一先归一为整数再判断

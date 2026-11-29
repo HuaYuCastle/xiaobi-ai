@@ -3,7 +3,7 @@
     <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding-left: 12px; padding-right: 12px; padding-top: 6px; padding-bottom: 6px; background-color: #1b1d27;">
       <div style="display: flex; flex-direction: column;">
         <div style="display: flex; flex-direction: row; align-items: flex-end;">
-          <text style="font-size: 22px; color: #ffffff;">小笔 AI</text>
+          <text style="font-size: 22px; color: #ffffff;">PenAI</text>
           <text style="font-size: 13px; color: #6b7688; padding-left: 8px; padding-bottom: 4px;">{{ ver }}</text>
         </div>
         <text style="font-size: 12px; color: #6b7688; padding-top: 2px;">{{ modelLine }}</text>
@@ -81,12 +81,12 @@
               <text v-if="m.molIssues && m.molIssues.length" style="width: 888px; font-size: 12px; line-height: 16px; color: #d8a25a; padding-bottom: 3px;">结构校验：{{ molWarnText(m) }}</text>
               <text v-if="m.molFailed && m.molFailed.length" style="width: 888px; font-size: 12px; line-height: 16px; color: #8a93a8; padding-bottom: 3px;">未绘制：{{ molFailText(m) }}</text>
               <div v-for="(row, ri) in m.molRows" :key="'r' + ri" style="display: flex; flex-direction: row; align-items: flex-start; justify-content: center; padding-bottom: 4px;">
-                <div v-for="(g, gi) in row" :key="'g' + ri + '_' + gi" style="flex-direction: column; align-items: center; margin-left: 9px; margin-right: 9px;" @click="zoomMol(g)">
-                  <!-- 分子名排在图**上方**：280px 屏上图 130px 一放，下方的名字
-                       必然被输入栏吃掉（真机截图验证过），上方空间永远充足。
-                       与「校验提示排图上方」是同一条原则。
-                       「放大」入口也放进这一行：图下方新增一行会被输入栏遮住。 -->
-                  <div style="display: flex; flex-direction: row; align-items: center; padding-bottom: 3px;">
+                <!-- 反应式行：箭头项（g.arrow）竖直居中夹在物质之间；
+                     普通网格行没有 arrow 项，走原结构 -->
+                <div v-for="(g, gi) in row" :key="'g' + ri + '_' + gi" :style="g.arrow ? 'flex-direction: column; align-items: center; justify-content: center; margin-left: 4px; margin-right: 4px; height: 92px;' : 'flex-direction: column; align-items: center; margin-left: 9px; margin-right: 9px;'" @click="g.arrow ? null : zoomMol(g)">
+                  <text v-if="g.cond" style="font-size: 10px; line-height: 12px; color: #c8cfdd;">{{ g.cond }}</text>
+                  <text v-if="g.arrow" style="font-size: 26px; color: #6ee7a8;">{{ g.arrow }}</text>
+                  <div v-else style="display: flex; flex-direction: row; align-items: center; padding-bottom: 3px;">
                     <text v-if="g.label" style="font-size: 12px; line-height: 16px; color: #7c869c;">{{ g.label }}</text>
                     <text style="font-size: 11px; line-height: 16px; color: #0f1016; background-color: #6ee7a8; border-radius: 4px; padding-left: 5px; padding-right: 5px; margin-left: 6px;">放大</text>
                   </div>
@@ -108,6 +108,11 @@
                   <div v-if="sg.k === 'v'" style="display: flex; flex-direction: column; align-items: center; margin-left: 2px; margin-right: 2px;">
                     <text style="font-size: 11px; line-height: 9px; color: #c8cfdd;">→</text>
                     <text style="font-size: 18px; line-height: 21px; color: #eef2fa;">{{ sg.body }}</text>
+                  </div>
+                  <div v-if="sg.k === 'c'" style="display: flex; flex-direction: column; align-items: center; margin-left: 3px; margin-right: 3px;">
+                    <!-- 反应条件：小字在箭头正上方，教科书排法（v1.16.0） -->
+                    <text style="font-size: 11px; line-height: 12px; color: #c8cfdd;">{{ sg.cond }}</text>
+                    <text style="font-size: 18px; line-height: 21px; color: #eef2fa;">{{ sg.arrow }}</text>
                   </div>
                   <div v-if="sg.k === 'r'" style="display: flex; flex-direction: row; align-items: flex-start; margin-left: 4px; margin-right: 4px;">
                     <!-- 根号：顶线画在被开方数上方（vinculum），与 √ 字形顶部相连。
@@ -145,7 +150,7 @@
       <!-- 提示与撤销/确认固定在输入栏上方：消息滚到哪里都看得见，
            否则在旧消息上点删除/重答，提示会被卷到屏幕外，像没反应 -->
       <div v-if="noteText" style="display: flex; flex-direction: row; align-items: center; padding-left: 12px; padding-right: 12px; padding-top: 7px;">
-        <text style="font-size: 15px; color: #6ee7a8;">{{ noteText }}</text>
+        <text :style="'font-size: 15px; color: ' + (noteWarn ? '#ffb454' : '#6ee7a8') + ';'">{{ noteText }}</text>
         <text v-if="undoOpen" @click="undoDelete" style="font-size: 15px; color: #ffffff; background-color: #2a6df4; padding-left: 13px; padding-right: 13px; padding-top: 3px; padding-bottom: 3px; border-radius: 5px; margin-left: 10px;">撤销</text>
       </div>
       <div v-if="confirmText" style="background-color: #33291a; border-radius: 8px; padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; margin-left: 10px; margin-right: 10px; margin-top: 6px;">
@@ -172,10 +177,14 @@ import fs from 'fs'
 import { loadConf, saveConf, loadSession, saveSession, archiveSession, loadDraft, saveDraft, APP_VERSION, RELEASE, composePrompt } from '../../utils/store.js'
 import { addStar, delStar, loadStars } from '../../utils/stars.js'
 import { userIndexOf, roundEnd, removeRound, truncateAfter, restoreRound, hasImages } from '../../utils/rounds.js'
-import { chatOnce, chatAsk, askStream, buildUserContent, trimHistory, pickKey, routeConf, plainify, needSearch, searchConf, stripImages, nowText, stampTime, searchWeb, injectSearch, providerOf, canVision, scanResultAction, estTokens, estReqTokens } from '../../utils/api.js'
+import { chatOnce, chatAsk, askStream, buildUserContent, trimHistory, pickKey, routeConf, plainify, needSearch, searchConf, stripImages, nowText, stampTime, searchWeb, injectSearch, providerOf, canVision, scanResultAction, estTokens, estReqTokens, modelCtx, fmtCtx, ctxPct } from '../../utils/api.js'
+import { balanceFromQuestion } from '../../utils/balance.js'
+import { chemCalcFromQuestion } from '../../utils/chemCalc.js'
+import { physicsCalcFromQuestion } from '../../utils/physicsCalc.js'
 import { molInfo, needsBenzene } from '../../utils/mol.js'
 import { extractMols, buildMolRows, openMolsView } from '../../utils/molsRender.js'
-import { parseFracLine } from '../../utils/frac.js'
+import { verifyIsomerAnswer } from '../../utils/isomer.js'
+import { wrapText, styleLines, cleanLive } from '../../utils/lines.js'
 import { candidates, warmup } from '../../utils/pinyin.js'
 import { suggestions } from '../../data/followups.js'
 
@@ -195,8 +204,6 @@ var BODY_FONT = 18
 var BODY_WIDTH = 888
 var MAX_EM = Math.floor(BODY_WIDTH / BODY_FONT)
 
-var NO_HEAD = '，。、；：？！）》」』】〕｝〉‧・,.!?;:)]}%℃'
-
 // 扫题：点「扫题」时把当前时间戳记在模块级变量里，而不是页面 data 上。
 // navTo 去系统「AI拍照」时本页有可能被销毁重建，页面字段活不过那次跳转，
 // 模块变量在整个 App 生命周期里都在。
@@ -208,177 +215,23 @@ var SCAN_BUSY = false
 // 正常使用恒为 false，不产生任何额外文件读写。
 var SCAN_TRACE = false
 
-function charEm(ch) {
-  var code = ch.charCodeAt(0)
-  if (code < 128) return ch === ' ' ? 0.32 : 0.55
-  if (code === 0xa0) return 0.32 /* nbsp：Falcon 行首不折叠，用于续行缩进 */
-  if (code >= 0x2070 && code <= 0x209f) return 0.5
-  if (code >= 0x00b0 && code <= 0x00bf) return 0.5
-  return 1
+/* 用户问的是电子式吗？是的话结构图改用电子式渲染（v1.14.0）。
+   判定放在提问侧而不是回答侧：同一条 SMILES 行，问"结构简式"要画键线式，
+   问"电子式"要画电子式，只有提问能区分。 */
+function wantLewis(text) {
+  return /电子式|最外层电子|共用电子对|电子对|点电子|路易斯/.test(String(text || ''))
 }
 
-// 一条线是不是化学方程式：含等号/箭头，且几乎没有中文
-function isEqLine(line) {
-  if (!line || line.length < 6) return false
-  if (line.indexOf('=') < 0 && line.indexOf('→') < 0 && line.indexOf('⇌') < 0) return false
-  var cjk = 0
-  for (var i = 0; i < line.length; i++) {
-    var c = line.charCodeAt(i)
-    if (c > 0x3400 && c < 0x9fff) cjk++
-  }
-  return cjk <= 3
+/* 用户要的表示法（v1.18.0）：结构式=展开所有 H，键线式=不标端基 CH3，
+   结构简式=当前口径（CH3/OH 缩写）。默认结构简式，与旧行为一致。 */
+function wantStyle(text) {
+  var s = String(text || '')
+  if (/键线式/.test(s)) return 'skeletal'
+  if (/结构简式/.test(s)) return 'condensed'
+  if (/结构式/.test(s)) return 'expanded'
+  return 'condensed'
 }
 
-// 化学式里会出现的字符（拉丁字母、数字、括号、电荷、箭头、结晶水点、SMILES 记号）
-// 上下标必须算进来：plainify 早已把 H2O 转成 H₂O，若这里不认 ₀-₉ / ⁰-⁹，
-// 行尾扫描会在 CH₃ 的下标处停下，(CH₃-) 就会被从中间劈成 "CH₃" + "-)"。
-function isFChar(c) {
-  var code = c.charCodeAt(0)
-  if (code >= 48 && code <= 57) return true
-  if (code >= 65 && code <= 90) return true
-  if (code >= 97 && code <= 122) return true
-  if (code >= 0x2070 && code <= 0x209f) return true   // ⁰¹²³… 上标 / ₀₁₂… 下标
-  return '()[]+↑↓·.=→⇌-@/\\#%'.indexOf(c) >= 0
-}
-
-// 行级样式标记：Falcon 渲染器不支持 <text> 嵌套（会崩），行内混排做不了，
-// 只支持"整行级"格式：markdown 标题/加粗/斜体独占行 + 提示词固定格式的三个标题行。
-// 返回 [{t: 显示文本, b: 粗体, i: 斜体, a: 强调色}]
-var HEAD_WORDS = { '题目分析': 1, '分步解析': 1, '答案': 1, '解题思路': 1, '考点': 1 }
-
-function styleLines(text) {
-  var src = String(text || '').split('\n')
-  var out = []
-  for (var i = 0; i < src.length; i++) {
-    var line = src[i]
-    var tr = line.replace(/^\s+|\s+$/g, '')
-    if (!line) { out.push({ t: ' ' }); continue }
-    // 分式：整行数学式或行内 a/b 都交给页面竖排（见 utils/frac.js）
-    var fr = parseFracLine(line)
-    if (fr) { out.push({ t: line, frac: fr }); continue }
-    if (HEAD_WORDS[tr] || HEAD_WORDS[tr.replace(/[：:]$/, '')]) {
-      out.push({ t: line, b: 1, a: 1 }); continue
-    }
-    var h = /^#{1,6}\s+(.*)$/.exec(line)
-    if (h) { out.push({ t: h[1], b: 1, a: 1 }); continue }
-    var b1 = /^\*\*([^*]+)\*\*$/.exec(tr)
-    if (b1) { out.push({ t: b1[1], b: 1 }); continue }
-    var i1 = /^\*([^*]+)\*$/.exec(tr)
-    if (i1) { out.push({ t: i1[1], i: 1 }); continue }
-    out.push({ t: line })
-  }
-  return out
-}
-
-function emOf(str) {
-  var w = 0
-  for (var i = 0; i < str.length; i++) w += charEm(str.charAt(i))
-  return w
-}
-
-/* 长方程式专用换行：只在空格处断，绝不在化学式中间切；续行缩进两格。
-   返回 null 表示"这条按普通规则处理"（比如式子里没有空格、断了更难看） */
-function wrapEquation(line, maxEm) {
-  var parts = line.split(/\s+/)
-  var toks = []
-  for (var i = 0; i < parts.length; i++) if (parts[i]) toks.push(parts[i])
-  if (toks.length < 2) return null
-
-  for (var k = 0; k < toks.length; k++) if (emOf(toks[k]) > maxEm - 2) return null
-
-  var out = []
-  var cur = ''
-  var curW = 0
-  for (var t = 0; t < toks.length; t++) {
-    var tok = toks[t]
-    var w = emOf(tok)
-    var add = cur ? 1 + w : w
-    if (cur && curW + add > maxEm) {
-      out.push(cur)
-      // 续行缩进：普通空格行首被渲染器折叠，必须用 nbsp
-      cur = '\u00a0\u00a0' + tok
-      curW = 0.64 + w
-    } else {
-      cur = cur ? (cur + ' ' + tok) : tok
-      curW += add
-    }
-  }
-  if (cur) out.push(cur)
-  return out.length > 1 ? out.join(String.fromCharCode(10)) : null
-}
-
-// 流式期间：已换行的段落按完整文本清洗，正在输入的末行原样保留，
-// 避免把没写完的 \frac{1}{ 或 CH3CH2O 处理成半截（等这一行写完再洗）
-function cleanLive(t) {
-  var s = String(t || '')
-  var cut = s.lastIndexOf('\n')
-  if (cut < 0) return s
-  try { return plainify(s.slice(0, cut)) + s.slice(cut) } catch (e) { return s }
-}
-
-function wrapText(text, maxEm) {
-  if (!text) return ''
-  var src = String(text).split('\n')
-  var out = []
-  for (var li = 0; li < src.length; li++) {
-    var line = src[li]
-    if (!line) { out.push(''); continue }
-    // 含分式/根号的行不参与折行：竖排后宽度由内容决定，按字符数切会把分子分母或
-    // 根号与被开方数劈开
-    if (parseFracLine(line)) { out.push(line); continue }
-    // 先看是不是长方程式：够宽就不动它，超宽就按运算符断行
-    if (isEqLine(line)) {
-      if (emOf(line) <= maxEm) { out.push(line); continue }
-      var eq = wrapEquation(line, maxEm)
-      if (eq) { out.push(eq); continue }
-    }
-    var cur = ''
-    var w = 0
-    var i = 0
-    var guard = 0
-    while (i < line.length && guard++ < 20000) {
-      var ch = line.charAt(i)
-      var cw = charEm(ch)
-      if (w + cw > maxEm) {
-        // 别把化学式从中间劈开：把行尾那段连续的公式字符整体挪到下一行
-        var rs = cur.length
-        while (rs > 0 && isFChar(cur.charAt(rs - 1))) rs--
-        var runLen = cur.length - rs
-        // 上限放到 48：让 OC[C@@H](O)[C@H](O)[C@H](O)CO 这类长 SMILES 整段换行，
-        // 而不是在 @@ 中间劈开
-        if (rs > 0 && runLen >= 2 && runLen <= 48 && cur.slice(rs).indexOf(' ') < 0) {
-          out.push(cur.slice(0, rs))
-          cur = cur.slice(rs)
-          w = emOf(cur)
-        } else
-        if (NO_HEAD.indexOf(ch) >= 0 && cur.length > 1) {
-          // 行首禁则：标点不留到下一行开头
-          var last = cur.charAt(cur.length - 1)
-          out.push(cur.slice(0, cur.length - 1))
-          cur = last
-          w = charEm(last)
-        } else {
-          var sp = cur.lastIndexOf(' ')
-          if (sp > 0 && ch.charCodeAt(0) < 128) {
-            out.push(cur.slice(0, sp))
-            cur = cur.slice(sp + 1)
-            w = 0
-            for (var q = 0; q < cur.length; q++) w += charEm(cur.charAt(q))
-          } else {
-            out.push(cur)
-            cur = ''
-            w = 0
-          }
-        }
-      }
-      cur += ch
-      w += cw
-      i++
-    }
-    out.push(cur)
-  }
-  return out.join('\n')
-}
 
 // SMILES 提取与结构图构建已抽到 utils/molsRender.js（历史页共用同一套策略）
 
@@ -399,10 +252,14 @@ export default {
       errText: '',
       pendingImgs: [],
       noteText: '',
+      noteWarn: false,
       searchOn: false,
       searchSrc: '',
+      // 检索阶段标志：让秒表 head 显示「正在检索网页」而不是被「正在回答」覆盖（v1.18.4）
+      searching: false,
       scrollKey: 0,
       demoText: '',
+      demoStyle: 'condensed',
       elapsed: 0,
       tokLive: '',
       tickTimer: null,
@@ -710,7 +567,28 @@ export default {
         opsdel: function () { self.diagOpsPick(1, 'del') },
         empty: function () { self.session = { messages: [] }; self.rebuildView(); self.$forceUpdate() },
         // 只导出审计结果，不依赖屏幕可见区域（280px 高时提示行会被输入栏挡住）
-        moldump: function () { self.diagMolDump() }
+        moldump: function () { self.diagMolDump() },
+        // 结构简式方程式探针：读 demo 文本跑 extractMols，中间量写文件
+        condensed: function () {
+          fs.readFile('/userdisk/penai_demo.txt').then(function (raw) {
+            var txt = String(raw)
+            var out = ['len=' + txt.length,
+              'arrow=' + (txt.indexOf('→') >= 0) + ' eq=' + (txt.indexOf('⇌') >= 0) + ' deq=' + (txt.indexOf('==') >= 0)]
+            var ex = extractMols(txt)
+            out.push('mols=' + ex.mols.length)
+            for (var i = 0; i < ex.mols.length; i++) out.push(i + ':' + ex.mols[i].smiles + '|' + ex.mols[i].label)
+            try {
+              var g = buildMolRows(ex.mols, 3)
+              out.push('rows=' + (g.rows ? g.rows.length : 'null') + ' issues=' + (g.issues || []).join(';') + ' failed=' + (g.failed || []).join(';'))
+              if (g.rows) for (var r = 0; r < g.rows.length; r++) {
+                for (var c = 0; c < g.rows[r].length; c++) out.push('r' + r + 'c' + c + ':' + (g.rows[r][c].uri ? 'uri=' + g.rows[r][c].uri.length + 'B' : 'no-uri') + ' label=' + g.rows[r][c].label)
+              }
+            } catch (e2) { out.push('buildMolRows ERR ' + (e2 && e2.message ? e2.message : String(e2))) }
+            return fs.writeFile('/userdisk/penai_condensed.txt', out.join('\n'))
+          }).catch(function (e) {
+            fs.writeFile('/userdisk/penai_condensed.txt', 'ERR ' + (e && e.message ? e.message : String(e)))
+          })
+        }
       }
       var fn = map[name]
       if (!fn) {
@@ -725,7 +603,7 @@ export default {
         img: 'penai_imgtest.on',
         imgsend: 'penai_isend.on',
         sse: 'penai_sse.on',
-        err: 'penai_errtest.on',
+        err: '__errtest_gate_disabled__',
         struct: 'penai_structtest.on',
         mols: 'penai_gomols.on',
         cam: 'penai_gocam.on',
@@ -1191,10 +1069,21 @@ export default {
         }
       }
 
+      var lastUser = ''
       for (var k = 0; k < list.length; k++) {
         var m = list[k]
         var raw = this.toText(m.content)
+        if (m.role === 'user') lastUser = raw
         var picked = m.role === 'assistant' ? extractMols(raw) : { text: raw, mols: [] }
+        // 同分异构体核对（v1.18.2）：问「X 的同分异构体」且回答带结构时，
+        // 枚举比对，缺的补画、全对给确认。核对要在 wrapText 截断前拼进正文。
+        if (m.role === 'assistant' && k >= from && picked.mols.length && lastUser) {
+          var iv = verifyIsomerAnswer(lastUser, picked.mols)
+          if (iv) {
+            picked.text = picked.text + '\n' + iv.note
+            for (var im = 0; im < iv.missing.length; im++) picked.mols.push(iv.missing[im])
+          }
+        }
         // 深度思考段：灰显在对应回答前面，超长截断（屏幕滚动高度有限）
         if (m.role === 'assistant' && m.reasoning) {
           var rt = String(m.reasoning)
@@ -1210,8 +1099,10 @@ export default {
         }
         if (m.role === 'assistant' && k >= from) {
           var g1 = null
-          if (picked.mols.length) g1 = buildMolRows(picked.mols, 3)
-          else if (needsBenzene(raw)) g1 = buildMolRows([{ smiles: 'c1ccccc1', label: '苯环' }], 1)
+          var molMode = wantLewis(lastUser) ? 'lewis' : ''
+          var molStyle = wantStyle(lastUser)
+          if (picked.mols.length) g1 = buildMolRows(picked.mols, 3, { mode: molMode, style: molStyle })
+          else if (needsBenzene(raw) && !molMode) g1 = buildMolRows([{ smiles: 'c1ccccc1', label: '苯环' }], 1)
           if (g1) { item.molRows = g1.rows; item.molMore = g1.more; item.molTotal = g1.total; item.molsRaw = g1.valid; item.molIssues = g1.issues; item.molFailed = g1.failed }
         }
         chrono.push(item)
@@ -1219,9 +1110,19 @@ export default {
       // 演示/诊断用：文件里的一段回答直接当消息渲染，不写进会话
       if (this.demoText) {
         var dm = extractMols(this.demoText)
-        var dItem = { role: 'assistant', text: wrapText(dm.text, MAX_EM), lines: styleLines(wrapText(dm.text, MAX_EM)) }
+        // 演示路径同样做同分异构体核对（问题文本 = demo 全文）
+        if (dm.mols.length) {
+          var ivd = verifyIsomerAnswer(this.demoText, dm.mols)
+          if (ivd) {
+            dm.text = dm.text + '\n' + ivd.note
+            for (var imd = 0; imd < ivd.missing.length; imd++) dm.mols.push(ivd.missing[imd])
+          }
+        }
+        var dItem = { role: 'assistant' }
+        dItem.text = wrapText(dm.text, MAX_EM)
+        dItem.lines = styleLines(dItem.text)
         var g2 = null
-        if (dm.mols.length) g2 = buildMolRows(dm.mols, 3)
+        if (dm.mols.length) g2 = buildMolRows(dm.mols, 3, { style: this.demoStyle })
         else if (needsBenzene(this.demoText)) g2 = buildMolRows([{ smiles: 'c1ccccc1', label: '苯环' }], 1)
         if (g2) { dItem.molRows = g2.rows; dItem.molMore = g2.more; dItem.molTotal = g2.total; dItem.molsRaw = g2.valid; dItem.molIssues = g2.issues; dItem.molFailed = g2.failed }
         chrono.push(dItem)
@@ -1248,6 +1149,11 @@ export default {
         self.dbg = self.dbg + '|ex' + (has ? 1 : 0)
         if (!has) return
         var raw = String(await fs.readFile('/userdisk/penai_demo.txt'))
+        // 诊断文件可用首行 @//style 指定渲染口径，方便真机对比三种表示法
+        var st = 'condensed'
+        var mm = raw.match(/^@\/\/style\s+(skeletal|expanded|condensed)\s*\n?/)
+        if (mm) { st = mm[1]; raw = raw.slice(mm[0].length) }
+        self.demoStyle = st
         self.demoText = plainify(raw)
         self.rebuildView()
       } catch (e) { this.dbg = this.dbg + '|dmERR:' + (e && e.message ? e.message.slice(0, 40) : 'x') }
@@ -1624,11 +1530,11 @@ export default {
     // 网络异常端到端验证门闩：把端点临时指向不可达地址并自动发一条，验证错误提示与 pending 清理
     async errTest() {
       var gate = false
-      try { gate = await fs.exists('/userdisk/penai_errtest.on') } catch (e0) {}
+      try { gate = await fs.exists('/userdisk/__errtest_gate_disabled__') } catch (e0) {}
       if (!gate) return
-      try { await fs.rm('/userdisk/penai_errtest.on') } catch (e1) {}
+      try { await fs.rm('/userdisk/__errtest_gate_disabled__') } catch (e1) {}
       await new Promise(function (res) { setTimeout(res, 1200) })
-      this.conf = Object.assign({}, this.conf, { baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'sk-selftest', smartRoute: false })
+      this.conf = Object.assign({}, this.conf, { baseUrl: '__unreachable_test_endpoint__', apiKey: '__selftest_placeholder__', smartRoute: false })
       this.draft = '网络异常自测'
       try { await this.onSend() } catch (e2) {
         this.pending = false
@@ -2212,6 +2118,7 @@ export default {
       this._gotText = false
       this.tokLive = ''
       this.noteText = ''
+      this.noteWarn = false
       this.pendingText = this.conf.thinkingMode === false ? '正在回答…' : '深度思考中…'
       this.startTick()
       this.ensureDeco()
@@ -2220,8 +2127,8 @@ export default {
 
       // 做题模式：只讲思路不给答案；点「看答案」时 forceAnswer 置真，放行完整解答
       // 提示词模板末尾的「答案」段要先摘掉，否则模型会照着模板把答案写出来（实测会漏）
-      // 发送必须走 composePrompt：在这里合成锁定的公式与化学规范。
-      // 直接读 conf.systemPrompt 会绕过核心约束。
+      // 发送必须走 composePrompt：发行版在这合成锁定的公式/化学规范，调试版在这
+      // 落默认整段提示词。直接读 conf.systemPrompt 会绕过发行版的核心约束。
       var sys = composePrompt(this.conf.systemPrompt || '')
       var studyNow = this.conf.studyMode === true && !this.forceAnswer
       if (studyNow) {
@@ -2262,19 +2169,65 @@ export default {
       }
       this.searchOn = false
       this.searchSrc = ''
+      // 方程式配平快通道（v1.18.9）：问题含「配平」且方程式可解析时本地直算，
+      // 不请求模型——配平是确定性计算，模型经常配错。回答文本里的配平方程式
+      // 会被渲染层 extractMols 提取，自动出结构反应式行。
+      if (!hasImg) {
+        var balAns = balanceFromQuestion(q)
+        if (balAns) {
+          this.stopTick()
+          this.pending = false
+          this.searching = false
+          var balTok = { i: estReqTokens(msgs), o: estTokens(balAns), est: 1 }
+          this.finishAnswer(balAns, '0.0s', '', balTok)
+          this.$forceUpdate()
+          return
+        }
+        // 化学速查快通道（v1.19.4）：摩尔质量/元素信息本地直答——确定性算术
+        // 与固定事实，模型算术偶尔算错、查表更可靠。答案走同一渲染管线，
+        // 化学式自动转下标。
+        var ccAns = chemCalcFromQuestion(q)
+        if (ccAns) {
+          this.stopTick()
+          this.pending = false
+          this.searching = false
+          var ccTok = { i: estReqTokens(msgs), o: estTokens(ccAns), est: 1 }
+          this.finishAnswer(ccAns, '0.0s', '', ccTok)
+          this.$forceUpdate()
+          return
+        }
+        // 物理计算快通道（v1.19.11）：速度/密度/压强/浮力/欧姆定律/电功率/
+        // 电功电热/热量热值等单步公式本地直算——确定性算术，模型偶尔算错。
+        // 化学问题已在 chemCalc 让位，物理模块入口再拒一次化学关键词。
+        var pcAns = physicsCalcFromQuestion(q)
+        if (pcAns) {
+          this.stopTick()
+          this.pending = false
+          this.searching = false
+          var pcTok = { i: estReqTokens(msgs), o: estTokens(pcAns), est: 1 }
+          this.finishAnswer(pcAns, '0.0s', '', pcTok)
+          this.$forceUpdate()
+          return
+        }
+      }
       // 联网搜索：先把网页摘要检索回来，再让「当前选中的模型」带着摘要作答。
       // 旧做法是整包切到阿里云 qwen-plus 开 enable_search，等于换个模型回答问题，
       // 换模型就联网能力打折；现在检索与作答解耦，书生模型也能联网。
       if (this.conf.webSearch && !hasImg && needSearch(q)) {
+        this.searching = true
         this.pendingText = '正在检索网页…'
         var sKey = (this.conf.keys && this.conf.keys.deepseek) || ''
+        var s0 = Date.now()
         var sb = await searchWeb(q, sKey, 4)
         if (sb && sb.ok) {
+          // 检索耗时单独报给用户（v1.18.4）；总耗时在回答完成后以「共 Xs」追加
+          var scost = ((Date.now() - s0) / 1000).toFixed(1)
           msgs = injectSearch(msgs, sb.block)
           this.lastAsk = msgs
           this.searchOn = true
           this.searchSrc = 'deepseek'
-          this.noteText = '已检索 ' + sb.n + ' 条网页'
+          this.searching = false
+          this.noteText = '已检索 ' + sb.n + ' 条网页 · 检索 ' + scost + 's'
         } else {
           // 检索接口不可用（欠费/限流/断网）时退回原来的阿里云整包搜索
           var sc = searchConf(this.conf)
@@ -2286,6 +2239,12 @@ export default {
             this.searchSrc = 'aliyun'
             this.noteText = '联网搜索中…'
             this.pendingText = '正在检索网页（约 5 秒）…'
+            // 整包检索发生在服务端，客户端测不了耗时；searching 保持到首个流式增量
+          } else {
+            // 两条通道都不可用：明确告诉用户这一轮没联网，不再静默降级（v1.12.1）
+            this.searching = false
+            this.noteText = '本轮未联网：' + String((sb && sb.error) || '检索不可用').slice(0, 40)
+            this.noteWarn = true
           }
         }
       }
@@ -2304,9 +2263,11 @@ export default {
           r = await askStream(sendConf, msgs, function (d) {
             if (d.think) self2.thinkLive = wrapText(d.think, MAX_EM)
             if (d.text) self2._gotText = true
+            // 阿里云整包检索发生在服务端：首个增量到达即视为检索结束
+            self2.searching = false
             // 流式期间按累积文本实时估算本轮消耗（思考与正文都算输出侧）
             self2._liveTok = estTokens((d.text || '') + (d.think || ''))
-            self2.tokLive = '本轮已生成 ≈' + self2.fmtTok(self2._liveTok) + ' tok · 输入约 ' + self2.fmtTok(self2._tokIn) + ' tok'
+            self2.tokLive = '本轮已生成 ≈' + self2.fmtTok(self2._liveTok) + ' tok · 输入约 ' + self2.fmtTok(self2._tokIn) + ' tok' + self2.ctxTail()
             self2.setLive(d.text)
             self2.pendingText = d.text ? '正在回答…' : '深度思考中…'
             self2.$forceUpdate()
@@ -2367,7 +2328,7 @@ export default {
       }
 
       this.noteText = this.searchOn
-        ? (this.searchSrc === 'deepseek' ? this.noteText + ' · ' + cost + 's' : '已联网检索 · ' + cost + 's')
+        ? (this.searchSrc === 'deepseek' ? this.noteText + ' · 共 ' + cost + 's' : '已联网检索 · ' + cost + 's')
         : (r.note || this.noteText)
       // 真流式：内容已经边收边显示，直接落库，不再走两段播放
       if (streamed) {
@@ -2397,8 +2358,10 @@ export default {
       this.pending = true
       this.elapsed = 0
       this._gotText = false
+      this.searching = false
       this.tokLive = ''
       this.noteText = ''
+      this.noteWarn = false
       this.pendingText = '重试中…'
       this.startTick()
       this.$forceUpdate()
@@ -2416,7 +2379,7 @@ export default {
             if (d.think) self3.thinkLive = wrapText(d.think, MAX_EM)
             if (d.text) self3._gotText = true
             self3._liveTok = estTokens((d.text || '') + (d.think || ''))
-            self3.tokLive = '本轮已生成 ≈' + self3.fmtTok(self3._liveTok) + ' tok · 输入约 ' + self3.fmtTok(self3._tokIn) + ' tok'
+            self3.tokLive = '本轮已生成 ≈' + self3.fmtTok(self3._liveTok) + ' tok · 输入约 ' + self3.fmtTok(self3._tokIn) + ' tok' + self3.ctxTail()
             self3.setLive(d.text)
             self3.pendingText = d.text ? '正在回答…' : '深度思考中…'
             self3.$forceUpdate()
@@ -2483,7 +2446,11 @@ export default {
       this.stopTick()
       this.tickTimer = setInterval(function () {
         self.elapsed = self.elapsed + 1
-        var head = self.askIsImg ? '图片识别中' : (self.conf.thinkingMode === false ? '正在回答' : '深度思考中')
+        // 检索阶段单独报状态（v1.18.4）：否则「正在检索网页…」1 秒后就被
+        // 「正在回答 Xs」覆盖，用户看不出在联网检索
+        var head = self.askIsImg ? '图片识别中'
+          : self.searching ? '正在检索网页'
+          : (self.conf.thinkingMode === false ? '正在回答' : '深度思考中')
         var tail = self.elapsed >= 80 ? '（接近上限，可能要重试）' : (self.elapsed >= 40 ? '（服务端较慢，请稍等）' : '')
         // 有些模型（discovery 的 intern-s2 / Sage）关不掉思考，且思考会吃满预算，
         // 正文要等思考结束才出现。超过 20 秒还没见正文就说明这一点，免得被当成"没有流式"。
@@ -2504,11 +2471,21 @@ export default {
       if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
       return String(v)
     },
+    // 上下文占用尾注（v1.18.4）：' · 占 512K 上下文 2%'；窗口未知或无输入
+    // 估算时不显示——发行版模型表为空，用户自填模型没有可靠口径，不猜
+    ctxTail() {
+      var c = modelCtx(this.conf)
+      if (!c || !this._tokIn) return ''
+      return ' · 占 ' + fmtCtx(c) + ' 上下文 ' + ctxPct(this._tokIn, c)
+    },
     tokText(m) {
       var t = (m && m.tok) || {}
       // est=1 是本地估算（服务端没回 usage），给 ≈ 提醒用户这是近似值
       var a = t.est ? '≈' : ''
       var s = a + this.fmtTok(t.i) + ' 输入 / ' + a + this.fmtTok(t.o) + ' 输出 tokens'
+      // 上下文占用按消息自身的输入 token 算（历史消息也能正确显示）
+      var c = modelCtx(this.conf)
+      if (c && t.i) s += ' · 占 ' + fmtCtx(c) + ' 上下文 ' + ctxPct(t.i, c)
       if (m.cost) s = '耗时 ' + m.cost + 's · ' + s
       return '本轮 ' + s
     },

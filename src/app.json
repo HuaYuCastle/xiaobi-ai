@@ -6,6 +6,7 @@
     "gallery": "pages/gallery/gallery.vue",
     "mols": "pages/mols/mols.vue",
     "history": "pages/history/history.vue",
-    "stars": "pages/stars/stars.vue"
+    "stars": "pages/stars/stars.vue",
+    "license": "pages/license/license.vue"
   }
 }

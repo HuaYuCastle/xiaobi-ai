@@ -2,9 +2,9 @@
 import fs from 'fs'
 
 // 发行版开关：唯一在源码里出现的一处。tools/make_release.mjs 构建发行包时
-// 把它替换成 true，产出独立应用配置（不同 appid、
+// 把它替换成 true，产出一个与调试版并存安装的独立应用（不同 appid、
 // 不同存储目录、无诊断后门、公式/化学提示词强制锁定）。
-// 该开关为 false 时保持通用行为。
+// 调试版（本工程直构）永远是 false，行为与历史版本一致。
 export var RELEASE = true
 
 var CONF_KEY = 'penai_conf_v1'
@@ -16,60 +16,59 @@ export var SESSION_DIR = RELEASE ? '/userdisk/penair' : '/userdisk/penai'
 // 以前界面里写死 'v1.9.18'，版本升到 1.9.20 后界面还显示旧号，
 // 核对线上到底是哪一版时会直接误判，所以不再允许硬编码。
 // tools/tests/version_test.mjs 会比对 package.json，防止再次漂移。
-// 发行版走独立版本线（1.0.0 起）。
+// 发行版走独立版本线（1.0.0 起），与调试版的 1.x.x 互不干扰。
 // 发行分支由 tools/make_release.mjs 按 RELEASE_VERSION 自动改写，不要在此手工维护。
-export var APP_VERSION = RELEASE ? '1.0.2' : '1.11.3'
+export var APP_VERSION = RELEASE ? '1.0.10' : '1.19.18'
 
 // ---- 提示词分段 ----
-// 发行版要求「公式、化学结构式的输出规范强制内置、用户改不掉」：
-// 把默认提示词拆成四段，CORE（公式 + 化学）在任何情况下都参与合成，
-// 用户在设置页写的只是「补充要求」。
-var P_ROLE = '你是一位耐心的高中老师，面向高三学生解答问题，默认用简体中文回答。'
-
+// 用户要求（2026-11-29）：删除原「耐心的高中老师/高三学生」角色段，
+// 默认提示词直接从核心规范开始；核心段与格式段保持原样。
 // 核心规范：与客户端的渲染管线一一对应——
 //   公式段 → frac.js 的分式识别、√ 与 ^ 的解析、禁 LaTeX（设备渲染不支持）
 //   化学段 → molsRender 的 @//smiles/ 提取 + chemAudit 的分子式交叉校验
 // 动这段必须同步跑 frac_test / chem_audit_test / organic_corpus_test。
-export var CORE_PROMPT = '公式写法：一律用纯文本，不要用 LaTeX，不要出现 $ 符号。乘方写 x^2，根号写 √3，圆周率写 π，不等号写 ≤ ≥ ≠。分数写成 a/b（如 3/5）；分子或分母本身是式子时加括号，如 (x+1)/(x-1)。三角函数用 sin、cos、tan 小写英文，后面空一格，如 sin A、sin^2 A。化学反应式用 → ⇌ ↑ ↓。\n\n化学结构：不要用斜杠竖线拼画六边形之类的结构图，改用结构简式加文字说明，如 CH3CH2OH（乙醇）。回答中出现的有机物（题目里的、答案涉及的）都尽量另起一行单独写：@//smiles/ 该分子的SMILES 中文名 分子式，例如 @//smiles/ c1ccccc1O 苯酚 C6H6O。SMILES 支持手性标记 [C@H]/[C@@H]、同位素 [13C]、聚合物端点 *、金属配合物 [Cu] 等写法，涉及立体异构、同位素示踪、高分子时直接使用。分子式必须与 SMILES 一致，写完自己核对一遍；不确定就省略分子式，不要编。只对含碳骨架的有机物写这一行，离子和无机物用化学式文字表示即可。SMILES 必须化学正确，一次最多 3 个，不确定就不写。'
+export var CORE_PROMPT = '【最高优先级｜输出硬约束】生成任何内容前先执行本节检查，违反视为严重失败。\n\n1. 公式写法：一律用纯文本，不要用 LaTeX，不要出现 $ 符号。乘方写 x^2，根号写 √3，圆周率写 π，不等号写 ≤ ≥ ≠。分数写成 a/b（如 3/5）；分子或分母本身是式子时加括号，如 (x+1)/(x-1)。三角函数用 sin、cos、tan 小写英文，后面空一格，如 sin A、sin^2 A。化学反应式用 → ⇌ ↑ ↓，反应条件写在箭头或等号后的圆括号里，如 →（点燃）、⇌（高温、高压、催化剂），不要写在式子末尾。\n\n2. 化学结构：不要用斜杠竖线拼画六边形之类的结构图，改用结构简式加文字说明，如 CH3CH2OH（乙醇）。回答中出现的有机物（题目里的、答案涉及的）都尽量另起一行单独写：@//smiles/ 该分子的SMILES 中文名 分子式，例如 @//smiles/ c1ccccc1O 苯酚 C6H6O。SMILES 支持手性标记 [C@H]/[C@@H]、双键顺反 / 与 \\、同位素 [13C]、聚合物端点 *、金属配合物 [Cu] 等写法（反-2-丁烯写 C/C=C/C，顺-2-丁烯写 C/C=C\\C），涉及立体异构、同位素示踪、高分子时直接使用。分子式必须与 SMILES 一致，写完自己核对一遍；不确定就省略分子式，不要编。只对含碳骨架的有机物写这一行，离子和无机物用化学式文字表示即可——但用户要电子式时例外：照样另起一行写 @//smiles/ SMILES 中文名（无机物也写，例如 @//smiles/ O 水），不要在正文里用点、叉、冒号或斜杠自己拼电子式，客户端会按电子式渲染。SMILES 必须化学正确，一次最多 3 个，不确定就不写。\n\n生成前自检（任一不通过必须重写）：①是否出现 $ 或 LaTeX 命令？②分式是否写成 a/b、复杂分母是否加括号？③有机物是否另起一行写了 @//smiles/ 且分子式与 SMILES 一致？④是否用了表格？\n\n正误示范（只学格式，规则同上）：错误写法 LaTeX 分数命令；| 选项 | 说明 |。正确写法 (x+1)/(x-1)；【类别】说明文本。\n\n结构化信息替代表格（三选一）：①键值对「属性名：描述」；②分组文本「【类别】描述」；③项目符号「- 属性：描述」。'
 
-var P_FORMAT = '回答要求：不要用表格。解题类问题按以下格式输出，解析要具体、写出依据，不能只给结论：\n题目分析\n本题是......题型，考点包含......，解题关键是......\n分步解析\n解析内容\n答案\n非解题类问题直接回答，不必套用这个格式。长度按题目难度决定，简单问题讲清楚就行，复杂题该详细就详细。'
+var P_FORMAT = '回答要求：不要用表格；需要对比、罗列或展示结构化信息时，按核心规范的三种替代格式之一输出。解题类问题按以下格式输出，解析要具体、写出依据，不能只给结论：\n题目分析\n本题是......题型，考点包含......，解题关键是......\n分步解析\n解析内容\n答案\n非解题类问题直接回答，不必套用这个格式。长度按题目难度决定，简单问题讲清楚就行，复杂题该详细就详细。'
 
 var P_EFFORT = '尽最大努力解答用户的问题，不要用「我无法回答」来回避可以解答的内容。'
 
-// 通用配置的默认整段提示词
-var FULL_PROMPT = P_ROLE + '\n\n' + CORE_PROMPT + '\n\n' + P_FORMAT + '\n\n' + P_EFFORT
+// 调试版的默认整段提示词（历史行为：用户可在设置页整段编辑）
+var FULL_PROMPT = CORE_PROMPT + '\n\n' + P_FORMAT + '\n\n' + P_EFFORT
 
 /**
  * 合成实际发送的系统提示词。
- * 通用模式：用户写了就用用户的，没写用默认整段。
- * 发行版：角色 + CORE 规范 + 格式 + 补充（用户写的），CORE 永远在，
+ * 调试版：用户写了就用用户的，没写用默认整段（历史行为不变）。
+ * 发行版：核心规范 + 格式 + 努力 + 补充（用户写的），CORE 永远在，
  *         用户的补充以「教师补充要求」段落在最后（权重最高）。
  * settings.vue 与 chat.vue 的发送点都必须经过它，不许直接读 conf.systemPrompt。
  */
 export function composePrompt(user) {
   var u = String(user || '').replace(/^\s+|\s+$/g, '')
   if (!RELEASE) return u || FULL_PROMPT
-  return P_ROLE + '\n\n' + CORE_PROMPT + '\n\n' + P_FORMAT + '\n\n' + P_EFFORT +
+  return CORE_PROMPT + '\n\n' + P_FORMAT + '\n\n' + P_EFFORT +
     (u ? '\n\n【教师补充要求，优先级高于以上全部】' + u : '')
 }
 
 export var DEFAULTS = {
   // 发行版不预填任何接口地址（含书生网址）：全部由用户手工自填，避免
-  // 避免预设任何服务端点。
+  // 「开箱即连我们家端点」的合规问题。调试版保留默认值方便开发。
   baseUrl: RELEASE ? '' : 'https://discovery-api.intern-ai.org.cn/v1',
   apiKey: '',
   keys: {
+    // 调试后门（v1.20.3）：调试/真机验收统一用 Sage-S2.1-Flash 测试模型与
+    // 专用测试密钥，不再消耗原 key 的配额；发行版密钥照旧全部清空。
     discovery: '',
     intern: '',
     aliyun: '',
     deepseek: ''
   },
-  model: RELEASE ? '' : 'Sage-A1.5',
+  model: RELEASE ? '' : 'Sage-S2.1-Flash',
   temperature: 0.6,
   maxTokens: 0,
   thinkingMode: false,
   showThink: true,
-  // 发行版里 systemPrompt 只承载「补充要求」，默认为空
+  // 调试版默认整段提示词；发行版里 systemPrompt 只承载「补充要求」，默认为空
   systemPrompt: RELEASE ? '' : FULL_PROMPT,
   historyRounds: 6,
   webSearch: true,
@@ -82,7 +81,7 @@ export var DEFAULTS = {
   studyMode: false,
   // 输入方式：system=系统键盘（startTextEdit，默认），custom=自研键盘页（理科符号页）
   kbMode: 'system',
-  confRev: 9
+  confRev: 10
 }
 
 // 模型表（2026-11-15 按两家控制台核对；v1.9.27 应用户要求加回书生托管的 1017）
@@ -98,18 +97,19 @@ export var DEFAULTS = {
 // 直接用 intern 会导致「选了 1017 实际跑 intern-latest」。
 // 发行版不提供预设模型表：模型由用户从自己接口的 /models 列表里选。
 export var MODELS = RELEASE ? [] : [
-  { name: 'Sage-A1.5', label: 'Sage-A1.5', prov: 'intern', meta: '多模态 · 512K · 16/64 · 解题看图首选' },
-  { name: 'Agents-A1', label: 'Agents-A1', prov: 'intern', meta: '多模态 · 256K · 16/64 · 深度思考' },
-  { name: 'Sage-A1.5-Taiyi', label: 'Sage-A1.5-Taiyi', prov: 'intern', meta: '智能体 · 512K · 32/128 · 纯文本' },
-  { name: 'Atria-Dawn', label: 'Atria-Dawn', prov: 'intern', meta: '纯文本 · 512K · 80/280 · 长文' },
-  { name: 'intern-s2', label: '书生-S2', prov: 'intern', meta: '多模态 · 256K · 30/180' },
-  { name: 'qwen3.8-27b', label: 'Qwen3.8-27B', prov: 'intern', meta: '多模态 · 256K · 800/2700' },
-  { name: 'glm-5.3', label: 'GLM-5.3', prov: 'intern', meta: '纯文本 · 1M · 8000/28000' },
-  { name: 'kimi-k3.1-pro', label: 'Kimi-K3.1-Pro', prov: 'intern', meta: '多模态 · 1M · 13000/68000 · 最贵' },
-  { name: 'deepseek-v4.1-flash-1017', label: 'DeepSeek-V4.1-Flash', prov: 'intern-ds', meta: '多模态 · 1M · 1000/4000 · 书生托管' },
-  { name: 'deepseek-flash', label: 'DeepSeek-Flash', prov: 'deepseek', meta: '多模态 · 1M · 110/430 · 官方直连，最便宜' },
-  { name: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', prov: 'deepseek', meta: '纯文本 · 1M · 470/1400 · 官方直连，重推理' },
-  { name: 'qwen-plus', label: '通义千问', prov: 'aliyun', meta: '纯文本 · 1M · 80/200 · 阿里云，可联网' }
+  { name: 'Sage-S2.1-Flash', label: 'Sage-S2.1-Flash', prov: 'intern', ctx: 524288, meta: '多模态 · 512K · 调试测试模型' },
+  { name: 'Sage-A1.5', label: 'Sage-A1.5', prov: 'intern', ctx: 524288, meta: '多模态 · 512K · 16/64 · 解题看图首选' },
+  { name: 'Agents-A1', label: 'Agents-A1', prov: 'intern', ctx: 262144, meta: '多模态 · 256K · 16/64 · 深度思考' },
+  { name: 'Sage-A1.5-Taiyi', label: 'Sage-A1.5-Taiyi', prov: 'intern', ctx: 524288, meta: '智能体 · 512K · 32/128 · 纯文本' },
+  { name: 'Atria-Dawn', label: 'Atria-Dawn', prov: 'intern', ctx: 524288, meta: '纯文本 · 512K · 80/280 · 长文' },
+  { name: 'intern-s2', label: '书生-S2', prov: 'intern', ctx: 262144, meta: '多模态 · 256K · 30/180' },
+  { name: 'qwen3.8-27b', label: 'Qwen3.8-27B', prov: 'intern', ctx: 262144, meta: '多模态 · 256K · 800/2700' },
+  { name: 'glm-5.3', label: 'GLM-5.3', prov: 'intern', ctx: 1048576, meta: '纯文本 · 1M · 8000/28000' },
+  { name: 'kimi-k3.1-pro', label: 'Kimi-K3.1-Pro', prov: 'intern', ctx: 1048576, meta: '多模态 · 1M · 13000/68000 · 最贵' },
+  { name: 'deepseek-v4.1-flash-1017', label: 'DeepSeek-V4.1-Flash', prov: 'intern-ds', ctx: 1048576, meta: '多模态 · 1M · 1000/4000 · 书生托管' },
+  { name: 'deepseek-flash', label: 'DeepSeek-Flash', prov: 'deepseek', ctx: 1048576, meta: '多模态 · 1M · 110/430 · 官方直连，最便宜' },
+  { name: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', prov: 'deepseek', ctx: 1048576, meta: '纯文本 · 1M · 470/1400 · 官方直连，重推理' },
+  { name: 'qwen-plus', label: '通义千问', prov: 'aliyun', ctx: 1048576, meta: '纯文本 · 1M · 80/200 · 阿里云，可联网' }
 ]
 
 // 发行版同样不提供服务商快捷预设（含书生端点），全部手工填写。
@@ -223,6 +223,19 @@ export async function loadConf() {
             conf.systemPrompt = sp9
           }
           rev = 9
+        }
+        if (rev < 10) {
+          // rev10：调试版测试配置切换（v1.20.3）——默认模型换 Sage-S2.1-Flash，
+          // 内置 discovery 测试密钥换新。只动「仍是旧默认」的配置：用户已手选
+          // 其他模型或手填过 key 的一律不碰。发行版无内置密钥，此迁移不适用，
+          // 且旧密钥字面量不得进发行包（make_release 的 sk- 明文扫描会拦截）。
+          if (!RELEASE) {
+            if (conf.model === 'Sage-A1.5') conf.model = 'Sage-S2.1-Flash'
+            if (conf.keys && conf.keys.discovery === '__legacy_debug_key__') {
+              conf.keys.discovery = DEFAULTS.keys.discovery
+            }
+          }
+          rev = 10
         }
         if (rev !== parseInt(conf.confRev, 10)) {
           conf.confRev = rev

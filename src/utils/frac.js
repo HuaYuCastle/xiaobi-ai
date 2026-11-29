@@ -52,12 +52,97 @@ function isUnitAtom(s) {
   return false
 }
 
-// 行内分式的两侧原子：括号组、数字（可带小数）、单个字母
-var ATOM = '(?:\\([^()\\n]{1,40}\\)|\\d+(?:\\.\\d+)?|[A-Za-z])'
-// 前面不能紧跟字母/数字/下划线/斜杠/冒号（挡 URL、日期、TCP/IP）；
-// 后面不能紧跟数字/下划线/斜杠（挡 a/b/c、1/2/3）。字母留给下面按语境再判：
-// "1/2mv²" 的 1/2 要认（分母后跟变量），"a/bc" 的 a/b 不认。
-var RE_ATOM = new RegExp('(^|[^A-Za-z0-9_/:.])(' + ATOM + ')\\s?/\\s?(' + ATOM + ')(?![0-9_/])', 'g')
+// 行内分式的两侧原子，v1.12.0 由"单字符词法"改成"括号配对扫描"。
+// 旧实现只认「纯数字 / 单个字母 / 一对不含嵌套的圆括号」，于是
+//   (-b±√(b²-4ac))/(2a)   × 嵌套括号
+//   [-b±√Δ]/(2a)          × 方括号
+//   (3x+2)(x+2)/[...]     × 乘积分子
+//   √(3)/2                × 根号分子
+// 全部漏判 —— 客户反馈的"只有一部分分式是竖排"就是这四类。
+// 新实现从每个 / 向左右各扩展一个"原子"：可连续拼接的括号组 + 数字 + 字母
+// + 幂次 + 根号，括号按配对计数、允许嵌套与方括号。
+
+function isSupChar(c) {
+  var k = c.charCodeAt(0)
+  if (k >= 0x2070 && k <= 0x209f) return true               // ⁰¹²… ₀₁₂…
+  return k === 0x00b2 || k === 0x00b3 || k === 0x00b9         // ² ³ ¹
+}
+
+function isAtomChar(c) {
+  if (c >= '0' && c <= '9') return true
+  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true
+  if (c >= 'α' && c <= 'ω') return true
+  if (c >= 'Α' && c <= 'Ω') return true
+  if (isSupChar(c)) return true
+  return c === '.' || c === '′'
+}
+
+// 从 i 处的左括号找匹配右括号；只对同类括号计数，内部异类括号不影响
+function matchClose(s, i) {
+  var open = s.charAt(i)
+  var close = open === '(' ? ')' : (open === '[' ? ']' : '')
+  if (!close) return -1
+  var depth = 0
+  for (var k = i; k < s.length; k++) {
+    var c = s.charAt(k)
+    if (c === open) depth++
+    else if (c === close) { depth--; if (depth === 0) return k }
+  }
+  return -1
+}
+
+function matchOpen(s, i) {
+  var close = s.charAt(i)
+  var open = close === ')' ? '(' : (close === ']' ? '[' : '')
+  if (!open) return -1
+  var depth = 0
+  for (var k = i; k >= 0; k--) {
+    var c = s.charAt(k)
+    if (c === close) depth++
+    else if (c === open) { depth--; if (depth === 0) return k }
+  }
+  return -1
+}
+
+// 分子：从斜杠向左扩展，返回起点（-1 表示没有可用原子）
+function atomStart(s, slash) {
+  var i = slash - 1
+  var start = -1
+  while (i >= 0) {
+    var c = s.charAt(i)
+    if (c === ')' || c === ']') {
+      var o = matchOpen(s, i)
+      if (o < 0) return start
+      start = o
+      i = o - 1
+      continue
+    }
+    if (c === '√') { start = i; i--; continue }
+    if (isAtomChar(c)) { start = i; i--; continue }
+    return start
+  }
+  return start
+}
+
+// 分母：从斜杠向右扩展，返回结束位置（不含）；-1 表示没有可用原子
+function atomEnd(s, from) {
+  var i = from
+  var end = -1
+  while (i < s.length) {
+    var c = s.charAt(i)
+    if (c === '(' || c === '[') {
+      var cl = matchClose(s, i)
+      if (cl < 0) return end
+      end = cl + 1
+      i = cl + 1
+      continue
+    }
+    if (c === '√') { end = i + 1; i++; continue }
+    if (isAtomChar(c)) { end = i + 1; i++; continue }
+    return end
+  }
+  return end
+}
 
 var MAX_EM_CHARS = 60
 
@@ -96,20 +181,13 @@ function emWidth(s) {
 }
 
 // 横线本身就表示分组，(a+b)/(c+d) 显示成 a+b 在上、c+d 在下更接近课本排版；
-// 只有"整串被一对括号完整包住"时才剥，避免把 (x)(y) 剥坏
+// 只有"整串被一对括号完整包住"时才剥，避免把 (x)(y) 剥坏。方括号同理。
 function stripOuter(s) {
   var t = String(s == null ? '' : s).replace(/^\s+|\s+$/g, '')
-  if (t.length < 2 || t.charAt(0) !== '(' || t.charAt(t.length - 1) !== ')') return t
-  var depth = 0
-  for (var i = 0; i < t.length; i++) {
-    var c = t.charAt(i)
-    if (c === '(') depth++
-    else if (c === ')') {
-      depth--
-      if (depth === 0 && i < t.length - 1) return t   // 括号没包到最后，不剥
-    }
-  }
-  if (depth !== 0) return t
+  if (t.length < 2) return t
+  var c0 = t.charAt(0)
+  if (c0 !== '(' && c0 !== '[') return t
+  if (matchClose(t, 0) !== t.length - 1) return t
   return t.slice(1, t.length - 1).replace(/^\s+|\s+$/g, '')
 }
 
@@ -130,7 +208,6 @@ function wholeLine(s) {
   var t = s.replace(/^\s+|\s+$/g, '')
   if (t.length < 3 || t.length > MAX_EM_CHARS) return null
   if (t.indexOf('=') >= 0) return null
-  if (t.indexOf('√') >= 0) return null
   if (/[\u3400-\u9fff\uff00-\uffef]/.test(t)) return null   // 有中文/全角就不是纯数学行
   if (t.indexOf('://') >= 0) return null
   var depth = 0
@@ -140,6 +217,13 @@ function wholeLine(s) {
     if (!isMathChar(c)) return null
     if (c === '(') depth++
     else if (c === ')') { depth--; if (depth < 0) return null }
+    else if (c === '√' && t.charAt(i + 1) === '(') {
+      // 被开方数是整体：√(l/g) 里的斜杠不是顶层除号，跳过整组。
+      // 这样 √(3)/2 仍能整行竖排，而 √(l/g) 保持根号内原文。
+      var rc = matchClose(t, i + 1)
+      if (rc < 0) return null
+      i = rc
+    }
     else if (c === '/' && depth === 0) {
       if (idx >= 0) return null      // 多个顶层除号：留给行内规则逐个处理
       idx = i
@@ -213,36 +297,80 @@ function splitRadicals(s) {
 }
 
 // 一段纯文本里的 a/b → 分式结构
+// 根号组 √(...) 内部不参与分式扫描：√(l/g) 里的斜杠是根号内容，不是除号
+function radRanges(s) {
+  var rs = []
+  var i = 0
+  while (i < s.length) {
+    if (s.charAt(i) === '√' && s.charAt(i + 1) === '(') {
+      var cl = matchClose(s, i + 1)
+      if (cl > 0) { rs.push([i, cl]); i = cl + 1; continue }
+    }
+    i++
+  }
+  return rs
+}
+
+function inRanges(rs, i) {
+  for (var k = 0; k < rs.length; k++) if (i >= rs[k][0] && i <= rs[k][1]) return true
+  return false
+}
+
 function splitFracs(s) {
   var hasEq = s.indexOf('=') >= 0
   // 中文句子里的 "A/B 测试" 是术语，不是分数。但一旦句子里有等号，
   // 说明是公式语境（"速度 v=s/t"），单字母对也要竖排。
   var cjk = /[\u3400-\u9fff]/.test(s)
+  // 整行有数学信号时，才允许"多字母原子"（ab/cd）。没有信号的多字母对
+  // 一律按单词处理：TCP/IP、and/or、W/Hz 不能被竖排。
+  var signal = /[0-9=+\-*×÷·^±√]/.test(s) || /[\u2070-\u209f\u00b2\u00b3\u00b9]/.test(s)
   var segs = []
   var last = 0
-  var m
-  RE_ATOM.lastIndex = 0
-  while ((m = RE_ATOM.exec(s)) !== null) {
-    var pre = m[1] || ''
-    var start = m.index + pre.length
-    var num = m[2]
-    var den = m[3]
-    var after = s.charAt(m.index + m[0].length)
+  var i = 0
+  var rads = s.indexOf('√(') >= 0 ? radRanges(s) : null
+  while (i < s.length) {
+    if (s.charAt(i) !== '/') { i++; continue }
+    if (rads && inRanges(rads, i)) { i++; continue }
+    var st = atomStart(s, i)
+    var en = atomEnd(s, i + 1)
+    if (st < 0 || en < 0) { i++; continue }
+    var num = s.slice(st, i).replace(/^\s+|\s+$/g, '')
+    var den = s.slice(i + 1, en).replace(/^\s+|\s+$/g, '')
+    if (!num || !den) { i++; continue }
+    // 前面紧邻字母/数字/._:/ 说明是更长 token 的一部分（URL、日期、a/b/c）
+    var pre = st > 0 ? s.charAt(st - 1) : ''
+    if (/[A-Za-z0-9_.:/]/.test(pre)) { i++; continue }
+    // 1/2mv²：分母只取开头的数字段，后面的变量还给正文
+    if (/^\d+(?:\.\d+)?$/.test(num)) {
+      var dn = /^\d+(?:\.\d+)?/.exec(den)
+      if (dn && dn[0] !== den && /[A-Za-zα-ωΑ-Ω√(]/.test(den.charAt(dn[0].length))) {
+        den = dn[0]
+        en = i + 1 + den.length
+      }
+    }
+    var post = en < s.length ? s.charAt(en) : ''
     var bothDigit = /^\d+(?:\.\d+)?$/.test(num) && /^\d+(?:\.\d+)?$/.test(den)
-    // 分母后面紧跟字母：1/2mv² 是分式，a/bc 不是
-    if (after && /[A-Za-z]/.test(after) && !bothDigit) continue
-    // 单字母对在中文语境里是术语（A/B 测试），除非整句是公式
-    if (cjk && !hasEq && /^[A-Za-z]$/.test(num) && /^[A-Za-z]$/.test(den)) continue
+    // 分母后面还接数字或斜杠 → 1/2/3 这类连写，不转
+    if (/[0-9/]/.test(post)) { i++; continue }
+    // 中文语境里的单字母对是术语（A/B 测试），除非整行是公式
+    if (cjk && !hasEq && /^[A-Za-z]$/.test(num) && /^[A-Za-z]$/.test(den)) { i++; continue }
+    // 纯字母长词（TCP/IP、and/or、W/Hz）：没有数学信号就不当分数
+    if (!signal && /^[A-Za-z]{2,}$/.test(num) && /^[A-Za-z]{2,}$/.test(den)) { i++; continue }
+    // 数字+短字母 / 短字母：速度写法 100km/h
+    if (/^\d+(?:\.\d+)?[A-Za-z]{1,4}$/.test(num) && /^[A-Za-z]{1,4}$/.test(den)) { i++; continue }
     // 单位之比：m/s、km/h、N/m —— 但紧跟等号的是公式右边（a=F/m），必须转。
     // 按"紧邻"而不是"整行有等号"判断：'加速度 a=F/m 单位 m/s²' 里
     // 第一个是公式，第二个是单位。
     if (isUnitAtom(num) && isUnitAtom(den)) {
-      var before = s.slice(0, start).replace(/\s+$/, '')
-      if (before.charAt(before.length - 1) !== '=') continue
+      var before = s.slice(0, st).replace(/\s+$/, '')
+      if (before.charAt(before.length - 1) !== '=') { i++; continue }
     }
-    if (start > last) segs.push({ k: 't', s: s.slice(last, start) })
+    // 分母后面紧跟字母：1/2mv² 是分式（上面已裁好），a/bc 不是
+    if (/[A-Za-z]/.test(post) && !bothDigit) { i++; continue }
+    if (st > last) segs.push({ k: 't', s: s.slice(last, st) })
     segs.push(makeFrac(num, den))
-    last = m.index + m[0].length
+    last = en
+    i = en
   }
   if (!segs.length) return null
   if (last < s.length) segs.push({ k: 't', s: s.slice(last) })
@@ -262,25 +390,27 @@ export function parseFracLine(text) {
   var hasVec = s.indexOf('⃗') >= 0
   if (s.indexOf('/') < 0 && !hasRad && !hasVec) return null
 
-  // 整行纯分式（无等号、无根号、无矢量）
-  if (!hasRad && !hasVec) {
+  // 整行纯分式（无等号、无矢量）。根号不再是排除项：√(3)/2 要整行竖排，
+  // 而 √(l/g) 里的斜杠在 wholeLine 里已被当成根号内的斜杠跳过。
+  if (!hasVec) {
     var whole = wholeLine(s)
     if (whole) return [makeFrac(whole.num, whole.den)]
   }
 
-  // 三层切分：矢量 → 根号 → 分式
+  // 三层切分：矢量 → 分式 → 根号。
+  // 分式必须先切：(-b±√(b²-4ac))/(2a) 的分子里含根号，若先切根号，
+  // 分子会被劈成两段，外层除号再也找不到左原子（v1.11.6 及以前就丢在这里）。
   var lvl1 = hasVec ? splitVecs(s) : [{ k: 't', s: s }]
   var out = []
   for (var i = 0; i < lvl1.length; i++) {
     var seg = lvl1[i]
     if (seg.k !== 't') { out.push(seg); continue }
-    var lvl2 = seg.s.indexOf('√(') >= 0 ? splitRadicals(seg.s) : [seg]
-    for (var k2 = 0; k2 < lvl2.length; k2++) {
-      var seg2 = lvl2[k2]
-      if (seg2.k !== 't') { out.push(seg2); continue }
-      var sub = splitFracs(seg2.s)
-      if (sub) out = out.concat(sub)
-      else out.push(seg2)
+    var parts = splitFracs(seg.s) || [seg]
+    for (var k2 = 0; k2 < parts.length; k2++) {
+      var p2 = parts[k2]
+      if (p2.k !== 't') { out.push(p2); continue }
+      if (p2.s.indexOf('√(') >= 0) out = out.concat(splitRadicals(p2.s))
+      else out.push(p2)
     }
   }
   // 没有任何 f/r 段时返回 null：否则页面会给纯文本白套一层 flex 容器

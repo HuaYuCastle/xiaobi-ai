@@ -7,6 +7,7 @@
 import RAW from '../data/pinyin-data.js'
 import TOP_RAW from '../data/pinyin-top.js'
 import ASSOC from '../data/pinyin-assoc.js'
+import SYL_RAW from '../data/pinyin-syllables.js'
 
 var KEYS = null
 var VS = null
@@ -26,7 +27,8 @@ function buildTop() {
   }
 }
 
-// 音节键集合（惰性构建）：该键下全是单字才算音节
+// 音节键集合（惰性构建）：用标准普通话音节白名单，不用「该行全是单字」判据
+// （xian 行含「现在」等词组，旧判据会把合法音节误判成非音节）。
 var SYLS = null
 
 function build() {
@@ -36,7 +38,6 @@ function build() {
   var ve = []
   var pos = 0
   var len = RAW.length
-  var syls = {}
   while (pos < len) {
     var nl = RAW.indexOf('\n', pos)
     if (nl < 0) nl = len
@@ -45,23 +46,15 @@ function build() {
       keys.push(RAW.slice(pos, tab))
       vs.push(tab + 1)
       ve.push(nl)
-      // 顺便判定音节键：所有逗号段都是单字（无 split 分配，O(行长)）
-      var syl = true
-      var p2 = tab + 1
-      while (p2 < nl) {
-        var comma = RAW.indexOf(',', p2)
-        if (comma < 0 || comma > nl) comma = nl
-        if (comma - p2 !== 1) { syl = false; break }
-        p2 = comma + 1
-      }
-      if (syl) syls[RAW.slice(pos, tab)] = true
     }
     pos = nl + 1
   }
   KEYS = keys
   VS = vs
   VE = ve
-  SYLS = syls
+  SYLS = {}
+  var syls = SYL_RAW.split(',')
+  for (var si = 0; si < syls.length; si++) SYLS[syls[si]] = true
 }
 
 // 按需取出某一行（某个拼音）的候选词
@@ -89,7 +82,7 @@ function indexOfKey(k) {
 
 // 贪心 + 最少词数切分，返回音节数组；无法完全切分时返回 null
 // 含隔音符（xi'an）时先按 ' 分段，各段独立切分后拼接。
-function segment(buf) {
+function segment(buf, sylOnly) {
   var n = buf.length
   if (!n) return null
   if (buf.indexOf("'") >= 0) {
@@ -97,7 +90,7 @@ function segment(buf) {
     var all = []
     for (var p = 0; p < parts.length; p++) {
       if (!parts[p]) continue
-      var sub = segment(parts[p])
+      var sub = segment(parts[p], sylOnly)
       if (!sub) return null
       all = all.concat(sub)
     }
@@ -110,6 +103,8 @@ function segment(buf) {
       var w = buf.slice(i - len, i)
       var idx = indexOfKey(w)
       if (idx < 0) continue
+      // 展示用切分只认真音节：zhedaoti 在词库里是整词键，但展示应切成 zhe·dao·ti
+      if (sylOnly && !SYLS[w]) continue
       var prev = best[i - len]
       if (!prev) continue
       var cand = prev.concat([idx])
@@ -147,6 +142,23 @@ function udSave() {
   try {
     $falcon.jsapi.storage.set('penai_pinyin_userdict', JSON.stringify(UD))
   } catch (e) {}
+}
+
+/**
+ * 拼音串的音节切分展示（v1.19.12）：zhedaoti → zhe·dao·ti。
+ * 只允许已切分成功且多于一个音节的串显示分隔点；切不出来就原样显示，
+ * 避免把「xxxy」这类无效输入显示成误导性的切分。
+ * 借鉴官方 miniapp 输入法 softKeyboard 的拼音行：让用户看见切分点，
+ *  candidate 里整句组合（zhedaoti→这道题）的来源才不突兀。
+ */
+export function segmentDisplay(buf) {
+  if (!buf) return ''
+  build()
+  var seg = segment(buf, true)
+  if (!seg || seg.length < 2) return buf
+  var out = []
+  for (var i = 0; i < seg.length; i++) out.push(KEYS[seg[i]])
+  return out.join('·')
 }
 
 /** 用户选词时记录：词 + 当时的完整拼音串（用于下次同拼音直接置顶） */

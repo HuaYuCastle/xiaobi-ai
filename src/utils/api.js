@@ -442,30 +442,35 @@ export function needSearch(text) {
   return false
 }
 
-// 生成搜索用的配置；没有可用的阿里云 key 时返回 null（调用方回退普通通道）
-// 发行版：联网搜索依赖具体提供商的检索能力（DeepSeek /v1/tools/search、
-// 阿里云 enable_search），书生与自定义端点没有——先检测再允许开启。
+// 联网是否可用：按「有没有可用的检索密钥」判断，不再只看服务地址。
+// v1.12.1 之前这里只认 api.deepseek.com / dashscope+qwen 两种 baseUrl，
+// 于是「第三方中转 + 自备 DeepSeek 密钥」这种合法组合会被判成不支持，
+// 而 DeepSeek 检索其实只取决于密钥本身。
 export function searchSupported(conf) {
-  var b = String((conf && conf.baseUrl) || '')
+  var c = conf || {}
+  var keys = c.keys || {}
+  if (keys.deepseek) return true
+  var b = String(c.baseUrl || '')
   if (/api\.deepseek\.com/i.test(b)) return true
-  if (/dashscope\.aliyuncs/i.test(b)) {
-    return /^qwen/i.test(String((conf && conf.model) || ''))
-  }
+  if (/dashscope\.aliyuncs/i.test(b) && /^qwen/i.test(String(c.model || ''))) return true
+  if (keys.aliyun) return true
   return false
 }
 
+// 检索失败后的兜底通道：阿里云百炼 qwen + enable_search（整包检索作答一体）。
+// v1.12.1 起不再要求 baseUrl 是 dashscope —— 只要用户填了阿里云密钥就能兜底；
+// 之前配置书生端点时这里恒为 null，DeepSeek 一失败就静默退回普通回答。
 export function searchConf(conf) {
   if (!conf || !conf.webSearch) return null
-  if (!searchSupported(conf)) return null
   var keys = conf.keys || {}
-  // 旧配置可能缺 aliyun 槽位，从出厂默认值兜底，否则联网搜索永远不可用
   var key = keys.aliyun || (DEFAULTS.keys && DEFAULTS.keys.aliyun) || ''
-  if (!key && !/dashscope\.aliyuncs/i.test(conf.baseUrl || '')) return null
+  // 用户主接口就是 dashscope 时，允许直接复用主密钥
+  if (!key && /dashscope\.aliyuncs/i.test(conf.baseUrl || '')) key = conf.apiKey || ''
+  if (!key) return null
   var out = Object.assign({}, conf)
   out.baseUrl = SEARCH_ROUTE.baseUrl
   out.model = SEARCH_ROUTE.model
-  out.apiKey = key || conf.apiKey || ''
-  if (!out.apiKey) return null
+  out.apiKey = key
   out.thinkingMode = false
   out.searchOn = true
   return out
@@ -574,7 +579,25 @@ var CMD_MAP = {
   leftrightarrow: '↔', degree: '°', prime: '′',
   delta: 'δ', Delta: 'Δ', lambda: 'λ', mu: 'μ', rho: 'ρ', sigma: 'σ',
   Sigma: 'Σ', omega: 'ω', Omega: 'Ω', phi: 'φ', Phi: 'Φ', eta: 'η', zeta: 'ζ',
-  xi: 'ξ', psi: 'ψ', chi: 'χ', kappa: 'κ', nu: 'ν', tau: 'τ'
+  xi: 'ξ', psi: 'ψ', chi: 'χ', kappa: 'κ', nu: 'ν', tau: 'τ',
+  // v1.19.8 补缺：未知命令原先被静默丢弃（输出直接少符号），以下按
+  // 高中数学/化学/物理频率收录
+  rightleftharpoons: '⇌', uparrow: '↑', downarrow: '↓', updownarrow: '↑↓',
+  Leftarrow: '⇐', Leftrightarrow: '⇔',
+  // mapsto/lfloor/ceiling/longrightarrow 的原字形（↦⌊⌋⌈⌉⟶）设备字体链全部
+  // 缺字形（NotoSansSC/PuHuiTi/HarmonyOS/Adobe 逐一验过），显示成豆腐块，
+  // 换有字形的等价写法：↦→→、取整→[x]、长箭头→→
+  mapsto: '→', longmapsto: '→', longrightarrow: '→',
+  Hookrightarrow: '↪', Hookleftarrow: '↩',
+  'in': '∈', notin: '∉', subset: '⊂', supset: '⊃', subseteq: '⊆', supseteq: '⊇',
+  cup: '∪', cap: '∩', emptyset: '∅', varnothing: '∅',
+  forall: '∀', exists: '∃', land: '∧', lor: '∨', neg: '¬',
+  cong: '≅', simeq: '≃', ll: '≪', gg: '≫',
+  cdots: '⋯', ldots: '…', vdots: '⋮', ddots: '⋱',
+  odot: '⊙', oplus: '⊕', ominus: '⊖', otimes: '⊗',
+  hbar: 'ℏ', ell: 'ℓ', aleph: 'ℵ', Re: 'ℜ', Im: 'ℑ',
+  lfloor: '[', rfloor: ']', lceil: '[', rceil: ']',
+  langle: '⟨', rangle: '⟩', circ: '°', bullet: '•'
 }
 
 // 组合符号：ARROW 是字母上方的矢量箭头（U+20D7），MACRON 是平均值的上横线（U+0304）
@@ -779,18 +802,32 @@ function stripCommands(t) {
         continue
       }
     }
-    // 矢量/平均符：vec 命令 → 字母上加箭头，bar 命令 → 字母上加横线
+    // 矢量/平均符：vec 命令 → 字母上加箭头，bar 命令 → 字母上加横线。
+    // hat/tilde/dot/overline 同理用组合字符（与 MACRON 同区段，字体覆盖一致）：
+    // \hat{a}→â \tilde{n}→ñ \dot{v}→v̇ \overline{AB}→AB̄。
     // 没有这个分支时 {F} 会原样漏到正文，变成 "{F}=m{a}" —— 物理受力题必踩。
-    if (name === 'vec' || name === 'overrightarrow' || name === 'bar') {
+    if (name === 'vec' || name === 'overrightarrow' || name === 'bar' ||
+        name === 'hat' || name === 'tilde' || name === 'dot' || name === 'overline') {
       var gv = readGroup(t, j)
       if (gv) {
-        out += stripCommands(gv.content) + (name === BAR ? MACRON : ARROW)
+        var accent = name === BAR ? MACRON
+          : name === 'hat' ? String.fromCharCode(0x0302)
+          : name === 'tilde' ? String.fromCharCode(0x0303)
+          : name === 'dot' ? String.fromCharCode(0x0307)
+          : name === 'overline' ? MACRON
+          : ARROW
+        out += stripCommands(gv.content) + accent
         i = gv.next
         continue
       }
       var cv = t.charAt(j)
       if (cv && ALPHA.test(cv)) {
-        out += cv + (name === BAR ? MACRON : ARROW)
+        var accent2 = name === BAR || name === 'overline' ? MACRON
+          : name === 'hat' ? String.fromCharCode(0x0302)
+          : name === 'tilde' ? String.fromCharCode(0x0303)
+          : name === 'dot' ? String.fromCharCode(0x0307)
+          : ARROW
+        out += cv + accent2
         i = j + 1
         continue
       }
@@ -832,10 +869,11 @@ export function plainify(s) {
   var t = String(s)
   // @//smiles/ 是新提示词约定的前缀，归一化成 @smiles 走同一条保护/解析路径
   t = t.replace(/@\/\/\s*smiles\s*\/?/gi, '@smiles')
-  // @SMILES 行要原样保留：下标/箭头/公式美化会把 SMILES 改坏
+  // @SMILES 行要原样保留：下标/箭头/公式美化会把 SMILES 改坏。
   var hold = []
   t = t.split('\n').map(function (line) {
-    if (line.toLowerCase().indexOf('@smiles') >= 0) {
+    var low = line.toLowerCase()
+    if (low.indexOf('@smiles') >= 0) {
       hold.push(line)
       // 占位符里的序号不能用阿拉伯数字：beautify 会把 SMILES0 的 0 当成化学下标，
       // 还原正则就再也匹配不上，整行变成 \u0001SMILES₀\u0001（实测踩过）
@@ -1050,6 +1088,36 @@ export function estReqTokens(messages) {
   var arr = messages || []
   for (var i = 0; i < arr.length; i++) sum += estMsgTokens(arr[i])
   return sum
+}
+
+// 上下文占用（v1.18.4）：MODELS 里查当前模型的窗口大小，未知返回 0（不显示，
+// 不猜——发行版模型表为空、用户自填模型时没有可靠口径）。
+export function modelCtx(conf) {
+  var m = conf && conf.model
+  if (!m) return 0
+  for (var i = 0; i < MODELS.length; i++) {
+    if (MODELS[i].name === m) return MODELS[i].ctx || 0
+  }
+  return 0
+}
+
+// 窗口大小 human 化：524288 → '512K'，1048576 → '1M'
+export function fmtCtx(n) {
+  var v = Number(n) || 0
+  if (v >= 1048576) return (v / 1048576).toFixed(0) + 'M'
+  if (v >= 1024) return (v / 1024).toFixed(0) + 'K'
+  return String(v)
+}
+
+// 占比文案：0<x<1 显示 '<1%'——round 成 0% 会让用户以为没算（实测 1.7k/512K=0.33%）；
+// 无输入或无窗口返回 ''（不显示）
+export function ctxPct(tokIn, ctx) {
+  var a = Number(tokIn) || 0
+  var c = Number(ctx) || 0
+  if (!a || !c) return ''
+  var p = a / c * 100
+  if (p > 0 && p < 1) return '<1%'
+  return Math.round(p) + '%'
 }
 
 // ================= 真流式：依赖笔上 penai-streamd.sh =================

@@ -9,7 +9,7 @@
 // 用法：node penai/tools/tests/chem_audit_test.mjs
 import { inspectSmiles } from '../../src/utils/mol.js'
 import { molInfo } from '../../src/utils/mol.js'
-import { normalizeFormula, auditMolecule } from '../../src/utils/chemAudit.js'
+import { normalizeFormula, splitFormula, auditMolecule } from '../../src/utils/chemAudit.js'
 import { MOL_LIB, lookupMol } from '../../src/utils/molLib.js'
 import { buildMolRows, extractMols, looksLikeFormula } from '../../src/utils/molsRender.js'
 
@@ -117,7 +117,26 @@ ok(g2.failed[0].reason.indexOf('100') >= 0, '失败原因可读：' + (g2.failed
 var g2b = buildMolRows([{ smiles: 'C'.repeat(61), label: '长链61', formula: '' }], 1)
 ok(g2b.rows.length === 1, '61 原子长链仍可画（上限已放宽到 100）')
 var g3 = buildMolRows([{ smiles: 'Oc1ccccc1', label: '苯酚', formula: 'C6H6O2' }], 1)
-ok(g3.rows.length === 1 && g3.issues.length > 0, '分子式写错时仍出图但带警告：' + g3.issues.join('；'))
+// v1.13.0：分子式是硬错，不再"照画 + 一行橙字"，直接不出图并给原因
+ok(g3.rows.length === 0 && g3.failed.length === 1, '分子式写错时不出图：' + JSON.stringify(g3.failed))
+ok((g3.failed[0] || {}).reason.indexOf('分子式不一致') >= 0, '失败原因写明分子式不一致：' + ((g3.failed[0] || {}).reason || ''))
+
+// ---- 6b. v1.13.0 新增：分级、大环、配合物、结晶水 ----
+var g4 = buildMolRows([{ smiles: 'Oc1ccccc1', label: '苯酚', formula: 'C6H6O' }], 1)
+ok(g4.rows.length === 1 && g4.issues.length === 0, '分子式正确时正常出图且无提示')
+
+var g5 = buildMolRows([{ smiles: 'C1' + 'C'.repeat(16) + 'C1', label: '十七元环', formula: '' }], 1)
+ok(g5.rows.length === 1 && g5.issues.join('|').indexOf('超过 16 元') >= 0,
+  '大环按链绘制但要给出提示：' + g5.issues.join('；'))
+
+var g6 = buildMolRows([{ smiles: '[Cu(NH3)4]2+', label: '铜氨离子', formula: '' }], 1)
+ok(g6.rows.length === 0 && g6.failed.length === 1, '配合物不出图')
+ok((g6.failed[0] || {}).reason.indexOf('配位化合物') >= 0,
+  '配合物给专用原因而不是「SMILES 无法解析」：' + ((g6.failed[0] || {}).reason || ''))
+
+var g7 = buildMolRows([{ smiles: 'OS(=O)(=O)O', label: '硫酸', formula: 'H2SO4·5H2O' }], 1)
+ok(g7.rows.length === 1 && g7.issues.join('|').indexOf('结晶水') >= 0,
+  '结晶水只提醒不拦：' + g7.issues.join('；'))
 
 // ---- 7. 提取器：分子式可选，且不吞普通词 ----
 var ex1 = extractMols('说明\n@//smiles/ Oc1ccccc1 苯酚 C6H6O\n结束')
@@ -189,6 +208,88 @@ ok(normalizeFormula('C4H6CoO4') === 'C4H6CoO4', '含 Co 分子式可归一')
 ok(normalizeFormula('NiCl2') === 'Cl2Ni', '含 Ni 分子式可归一（无碳按元素字母序）')
 // 9e. 无碳化合物沿用教材口径（H 在前），与模型声明值比对不会误判
 ok(normalizeFormula('Cl2H6N2Pt') === inspectSmiles('N.N.Cl[Pt]Cl').formula, '顺铂：教材写法和引擎写法归一到同一串')
+
+// ---- 10. 名称-结构同构核对（v1.18.1） ----
+// 画错但分子式相同、价态正常的，只有同构核对能拦住
+var wrongPair = [
+  ['异丙醇画成丙醇', '2-丙醇', 'CCC'],
+  ['2-甲基丁烷画成戊烷', '2-甲基丁烷', 'CCCCC'],
+  ['苯酚画成环己醇', '苯酚', 'OC1CCCCC1'],
+  ['丙酮画成丙醛', '丙酮', 'CCC=O'],
+  ['乙酸乙酯画成丙酸', '乙酸乙酯', 'CCC(=O)O']
+]
+for (var w0 = 0; w0 < wrongPair.length; w0++) {
+  var wp = wrongPair[w0]
+  var infW = infoOf(wp[2])
+  var auW = auditMolecule(infW, wp[1], '', false)
+  ok(!auW.ok, wp[0] + ' → 拦截（' + (auW.issues[0] || '') + '）')
+}
+var rightPair = [
+  ['2-丙醇画对', '2-丙醇', 'CC(C)O'],
+  ['2-甲基丁烷画对', '2-甲基丁烷', 'CCC(C)C'],
+  ['苯酚画对', '苯酚', 'Oc1ccccc1'],
+  ['2,4-二硝基苯酚画对', '2,4-二硝基苯酚', 'Oc1ccc([N+](=O)[O-])cc1[N+](=O)[O-]']
+]
+for (var r0 = 0; r0 < rightPair.length; r0++) {
+  var rp = rightPair[r0]
+  var infR = infoOf(rp[2])
+  var auR = auditMolecule(infR, rp[1], '', false)
+  ok(auR.ok, rp[0] + ' → 放行' + (auR.ok ? '' : '（误报：' + auR.issues.join('；') + '）'))
+}
+// 俗名与歧义名不因「解析不了」被拦
+var skipNames = [['阿司匹林', 'CC(=O)Oc1ccccc1C(=O)O'], ['葡萄糖', 'OCC(O)C(O)C(O)C(O)C=O'], ['丁烯', 'CC=CC']]
+for (var s0 = 0; s0 < skipNames.length; s0++) {
+  var sn = skipNames[s0]
+  var infS = infoOf(sn[1])
+  var auS = auditMolecule(infS, sn[0], '', false)
+  ok(auS.ok, sn[0] + '（解析不了的名字不拦截）' + (auS.ok ? '' : '（误报：' + auS.issues.join('；') + '）'))
+}
+
+// ---- 9. warn 分级覆盖（v1.19.2）：库命中 + 分子式不一致的全部子情形 ----
+// P7 分级口径：主组分不符 = fail（不出图）；结晶水不符 / 电荷不符 = warn（出图 + 提示）。
+// g3（主组分）与 g7（结晶水）已走 buildMolRows 覆盖；这里在 auditMolecule 层
+// 把三个子情形的级别锁死，防止后续改级时静默漂移。
+function auditOf(smiles, stated, label, fromLib) {
+  var c = inspectSmiles(smiles)
+  if (!c.ok) return null
+  return auditMolecule({ formula: c.formula, issues: c.issues, graph: c.graph, charge: c.charge }, label || '', stated || '', !!fromLib)
+}
+// a) 主组分不符（库命中）：fail，不出图
+var aMain = auditOf('Oc1ccccc1', 'C6H6O2', '苯酚', true)
+ok(!!aMain && !aMain.ok && aMain.issues.join('|').indexOf('分子式不一致') >= 0, 'warn 覆盖 a：库命中主组分不符 → fail')
+// b) 结晶水不符（主组分一致）：warn，照常出图
+var aHyd = auditOf('O=S(=O)(O)O', 'H2SO4·5H2O', '硫酸', true)
+ok(!!aHyd && aHyd.ok && aHyd.issues.join('|').indexOf('结晶水') >= 0, 'warn 覆盖 b：结晶水不符 → warn')
+// c) 电荷不符（主组分一致）：warn
+// 铵根 [NH4+] 结构电荷 +1；声明写 NH4-（主组分 H4N 一致、电荷 -1）
+var aChg = auditOf('[NH4+]', 'NH4-', '铵根', true)
+ok(!!aChg && aChg.ok && aChg.issues.join('|').indexOf('电荷不一致') >= 0, 'warn 覆盖 c：电荷不符 → warn，实际 ' + (aChg ? aChg.issues.join('；') : 'null'))
+// d) 电荷一致：无提示
+var aOk = auditOf('[NH4+]', 'NH4+', '铵根', true)
+ok(!!aOk && aOk.ok && aOk.issues.length === 0, 'warn 覆盖 d：电荷一致 → 无提示')
+// e) 无声明分子式（stated 空）→ 用库内分子式，无任何提示
+var aNone = auditOf('[NH4+]', '', '铵根', true)
+ok(!!aNone && aNone.ok && aNone.issues.length === 0, 'warn 覆盖 e：无声明 → 无提示')
+
+// ---- 9b. splitFormula 电荷解析（v1.19.2）----
+// 旧实现把 ASCII 电荷前的数字整个吞进电荷大小（NH4+ → 电荷 +4、主组分 NH），
+// 上标电荷（beautify 规范形态 NH₄⁺）则完全看不见。两种形态都要解析对。
+var SC = [
+  ['NH₄⁺', 'H4N', 1, '上标：NH₄⁺ → 电荷 +1'],
+  ['Ca²⁺', 'Ca', 2, '上标：Ca²⁺ → 电荷 +2'],
+  ['CO₃²⁻', 'CO3', -2, '上标：CO₃²⁻ → 电荷 -2'],
+  ['OH⁻', 'HO', -1, '上标：OH⁻ → 电荷 -1'],
+  ['NH4+', 'H4N', 1, 'ASCII：NH4+ → 电荷 +1（数字是下标）'],
+  ['Fe2+', 'Fe', 2, 'ASCII：Fe2+ → 电荷 +2（单元素数字是电荷）'],
+  ['CO32-', 'CO3', -2, 'ASCII：CO32- → 电荷 -2（末位是电荷）'],
+  ['OH-', 'HO', -1, 'ASCII：OH- → 电荷 -1'],
+  ['H2SO4·5H2O', 'H2O4S', 0, '结晶水：主组分与电荷互不干扰']
+]
+for (var sc = 0; sc < SC.length; sc++) {
+  var w = splitFormula(SC[sc][0])
+  ok(w.main === SC[sc][1] && w.charge === SC[sc][2],
+    SC[sc][3] + '（实得 main=' + w.main + ' charge=' + w.charge + '）')
+}
 
 console.log(fail === 0 ? 'OK  chem_audit_test 全部通过' : 'FAIL ' + fail + ' 项')
 process.exit(fail === 0 ? 0 : 1)

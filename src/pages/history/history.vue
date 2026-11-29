@@ -57,9 +57,11 @@
                 <text v-if="m.molIssues && m.molIssues.length" style="width: 888px; font-size: 12px; line-height: 16px; color: #d8a25a; padding-bottom: 3px;">结构校验：{{ molWarnText(m) }}</text>
                 <text v-if="m.molFailed && m.molFailed.length" style="width: 888px; font-size: 12px; line-height: 16px; color: #8a93a8; padding-bottom: 3px;">未绘制：{{ molFailText(m) }}</text>
                 <div v-for="(row, ri) in m.molRows" :key="'hr' + i + '_' + ri" style="display: flex; flex-direction: row; align-items: flex-start; justify-content: center; padding-bottom: 4px;">
-                  <div v-for="(g, gi) in row" :key="'hg' + i + '_' + ri + '_' + gi" style="flex-direction: column; align-items: center; margin-left: 9px; margin-right: 9px;" @click="zoomMol(g)">
-                    <!-- 分子名与「放大」入口同排、都在图上方：280px 屏图下方必被输入栏挡住 -->
-                    <div style="display: flex; flex-direction: row; align-items: center; padding-bottom: 3px;">
+                  <!-- 反应式行箭头项与聊天页同款 -->
+                  <div v-for="(g, gi) in row" :key="'hg' + i + '_' + ri + '_' + gi" :style="g.arrow ? 'flex-direction: column; align-items: center; justify-content: center; margin-left: 4px; margin-right: 4px; height: 92px;' : 'flex-direction: column; align-items: center; margin-left: 9px; margin-right: 9px;'" @click="g.arrow ? null : zoomMol(g)">
+                    <text v-if="g.cond" style="font-size: 10px; line-height: 12px; color: #c8cfdd;">{{ g.cond }}</text>
+                    <text v-if="g.arrow" style="font-size: 26px; color: #6ee7a8;">{{ g.arrow }}</text>
+                    <div v-else style="display: flex; flex-direction: row; align-items: center; padding-bottom: 3px;">
                       <text v-if="g.label" style="font-size: 12px; line-height: 16px; color: #7c869c;">{{ g.label }}</text>
                       <text style="font-size: 11px; line-height: 16px; color: #0f1016; background-color: #6ee7a8; border-radius: 4px; padding-left: 5px; padding-right: 5px; margin-left: 6px;">放大</text>
                     </div>
@@ -68,7 +70,36 @@
                 </div>
                 <text v-if="m.molMore > 0" @click="openMolsDetail(m)" style="font-size: 15px; color: #0f1016; background-color: #6ee7a8; padding-left: 12px; padding-right: 12px; padding-top: 3px; padding-bottom: 3px; border-radius: 5px; margin-top: 2px; margin-bottom: 4px;">共 {{ m.molTotal }} 个结构，点开看全部 ›</text>
               </div>
-              <text style="width: 888px; font-size: 17px; line-height: 25px; color: #dbe7fa;">{{ m.text }}</text>
+              <!-- 正文：与对话页同一套行渲染（分式竖排、根号、反应条件在箭头上方）。
+                   历史页此前是纯文本，同一段回答两处排法不一样。 -->
+              <div v-for="(ln, li) in m.lines" :key="'ln' + i + '_' + li">
+                <div v-if="ln.frac" style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; padding-top: 3px; padding-bottom: 3px;">
+                  <div v-for="(sg, si) in ln.frac" :key="'sg' + li + '_' + si" style="display: flex; flex-direction: row; align-items: center;">
+                    <text v-if="sg.k === 't'" style="font-size: 17px; line-height: 25px; color: #dbe7fa;">{{ sg.s }}</text>
+                    <div v-if="sg.k === 'f'" style="display: flex; flex-direction: column; align-items: center; margin-left: 5px; margin-right: 5px;">
+                      <text style="font-size: 17px; line-height: 23px; color: #dbe7fa; text-align: center;">{{ sg.num }}</text>
+                      <div :style="fracBar(sg)"></div>
+                      <text style="font-size: 17px; line-height: 23px; color: #dbe7fa; text-align: center;">{{ sg.den }}</text>
+                    </div>
+                    <div v-if="sg.k === 'v'" style="display: flex; flex-direction: column; align-items: center; margin-left: 2px; margin-right: 2px;">
+                      <text style="font-size: 11px; line-height: 9px; color: #c8cfdd;">→</text>
+                      <text style="font-size: 17px; line-height: 23px; color: #dbe7fa;">{{ sg.body }}</text>
+                    </div>
+                    <div v-if="sg.k === 'c'" style="display: flex; flex-direction: column; align-items: center; margin-left: 3px; margin-right: 3px;">
+                      <text style="font-size: 11px; line-height: 12px; color: #c8cfdd;">{{ sg.cond }}</text>
+                      <text style="font-size: 17px; line-height: 23px; color: #dbe7fa;">{{ sg.arrow }}</text>
+                    </div>
+                    <div v-if="sg.k === 'r'" style="display: flex; flex-direction: row; align-items: flex-start; margin-left: 4px; margin-right: 4px;">
+                      <text style="font-size: 22px; line-height: 23px; color: #c8cfdd;">√</text>
+                      <div style="display: flex; flex-direction: column; align-items: stretch;">
+                        <div :style="radBar(sg)"></div>
+                        <text style="font-size: 16px; line-height: 22px; color: #dbe7fa; text-align: center;">{{ sg.body }}</text>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <text v-else :style="lnStyle(ln)">{{ ln.t }}</text>
+              </div>
             </div>
           </div>
           <div style="height: 20px;"></div>
@@ -84,42 +115,15 @@ import { loadArchive, saveArchive, deleteArchive, clearArchive, loadSession, sav
 import { plainify } from '../../utils/api.js'
 import { needsBenzene } from '../../utils/mol.js'
 import { extractMols, buildMolRows, openMolsView } from '../../utils/molsRender.js'
+import { wrapText, styleLines } from '../../utils/lines.js'
 
 // Markdown 导出目录（导出的文件接上电脑就能拷走）
 var EXPORT_DIR = '/userdisk/PenAI_Export'
 
-// 精简版换行：历史页只读展示，不需要 chat 页的方程式专用断行
+// 历史页与对话页共用同一套换行/分行管线（v1.17.0 抽到 utils/lines.js）。
+// 此前历史页自己写了一个 wrapSimple：分式退化成 1/2 行内文字、方程式条件
+// 还是行内括号，同一段回答两处长得不一样。
 var MAX_EM = 49
-
-function charEm(ch) {
-  var code = ch.charCodeAt(0)
-  if (code < 128) return ch === ' ' ? 0.32 : 0.55
-  if (code >= 0x2070 && code <= 0x209f) return 0.5
-  return 1
-}
-
-function wrapSimple(text, maxEm) {
-  var out = []
-  var lines = String(text || '').split('\n')
-  for (var li = 0; li < lines.length; li++) {
-    var line = lines[li]
-    if (!line) { out.push(''); continue }
-    var cur = ''
-    var w = 0
-    for (var i = 0; i < line.length; i++) {
-      var cw = charEm(line.charAt(i))
-      if (w + cw > maxEm && cur) {
-        out.push(cur)
-        cur = ''
-        w = 0
-      }
-      cur += line.charAt(i)
-      w += cw
-    }
-    if (cur) out.push(cur)
-  }
-  return out.join('\n')
-}
 
 export default {
   data() {
@@ -188,7 +192,7 @@ export default {
           if (m.role === 'assistant' && m.reasoning) {
             var rt = String(m.reasoning)
             if (rt.length > 600) rt = rt.slice(0, 600) + '…（思考全文 ' + rt.length + ' 字已省略）'
-            out.push({ role: 'think', text: wrapSimple('思考：' + rt, MAX_EM) })
+            out.push({ role: 'think', text: wrapText('思考：' + rt, MAX_EM) })
           }
           var c = m.content
           // 与对话页走同一套清洗：否则同一段回答在两处显示不一样
@@ -207,9 +211,15 @@ export default {
               var ex = extractMols(c)
               txt = plainify(ex.text || '')
               if (m.role === 'assistant') {
+                // 电子式：看这条回答对应的提问。历史里消息是顺序存的，往前找最近一条 user。
+                var ask = ''
+                for (var ku = k - 1; ku >= 0; ku--) {
+                  if (msgs[ku] && msgs[ku].role === 'user') { ask = String(msgs[ku].content || ''); break }
+                }
+                var molMode = /电子式|最外层电子|共用电子对|电子对|点电子|路易斯/.test(ask) ? 'lewis' : ''
                 var g = null
-                if (ex.mols.length) g = buildMolRows(ex.mols, 3)
-                else if (needsBenzene(String(c))) g = buildMolRows([{ smiles: 'c1ccccc1', label: '苯环' }], 1)
+                if (ex.mols.length) g = buildMolRows(ex.mols, 3, { mode: molMode })
+                else if (needsBenzene(String(c)) && !molMode) g = buildMolRows([{ smiles: 'c1ccccc1', label: '苯环' }], 1)
                 if (g) {
                   molRows = g.rows
                   molMore = g.more
@@ -221,7 +231,8 @@ export default {
               }
             } catch (e1) { txt = c }
           }
-          var item = { role: m.role, text: wrapSimple(txt, MAX_EM) }
+          var wrapped = wrapText(txt, MAX_EM)
+          var item = { role: m.role, text: wrapped, lines: styleLines(wrapped) }
           if (molRows) {
             item.molRows = molRows
             item.molMore = molMore
@@ -244,6 +255,33 @@ export default {
       var s = a.slice(0, 2).join('；')
       if (a.length > 2) s += '；另有 ' + (a.length - 2) + ' 项'
       return s
+    },
+    // 行样式：与对话页同构，字号按历史页口径（17px）
+    lnStyle(ln) {
+      var base = { width: '888px', fontSize: '17px', lineHeight: '25px', color: '#dbe7fa' }
+      if (!ln) return base
+      if (ln.a) { base.color = '#7fd48a'; base.fontWeight = 'bold'; return base }
+      if (ln.b) { base.color = '#ffffff'; base.fontWeight = 'bold'; return base }
+      if (ln.i) { base.color = '#cfd8ec'; base.fontStyle = 'italic'; return base }
+      return base
+    },
+    fracBar(sg) {
+      return {
+        width: (sg && sg.w ? sg.w : 22) + 'px',
+        height: '2px',
+        'background-color': '#c8cfdd',
+        'border-radius': '1px',
+        'margin-top': '3px',
+        'margin-bottom': '3px'
+      }
+    },
+    radBar(sg) {
+      return {
+        width: (sg && sg.w ? sg.w : 20) + 'px',
+        height: '2px',
+        'background-color': '#c8cfdd',
+        'margin-top': '3px'
+      }
     },
     molFailText(m) {
       var a = (m && m.molFailed) || []
@@ -314,11 +352,11 @@ export default {
         return
       }
       var b = s.brief || {}
-      var md = '# 小笔 AI 对话导出\n\n- 时间：' + (b.when || '未知') + '\n- 条数：' + (b.count || msgs.length) + '\n\n'
+      var md = '# PenAI 对话导出\n\n- 时间：' + (b.when || '未知') + '\n- 条数：' + (b.count || msgs.length) + '\n\n'
       for (var i = 0; i < msgs.length; i++) {
         var m = msgs[i]
         if (!m || !m.role) continue
-        var role = m.role === 'user' ? '我' : '小笔 AI'
+        var role = m.role === 'user' ? '我' : 'PenAI'
         var c = m.content
         var txt = ''
         if (typeof c === 'string') {

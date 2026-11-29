@@ -81,7 +81,7 @@ export async function exportStars() {
     '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt'
   var path = DIR + '/' + name
   var out = []
-  out.push('小笔 AI 收藏夹')
+  out.push('PenAI 收藏夹')
   out.push('导出时间：' + stamp(d.getTime()) + '　共 ' + list.length + ' 条')
   out.push('')
   for (var i = 0; i < list.length; i++) {
